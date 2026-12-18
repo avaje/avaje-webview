@@ -5,7 +5,7 @@
 [![Maven Central](https://img.shields.io/maven-central/v/io.avaje.webview/avaje-webview.svg?label=Maven%20Central)](https://mvnrepository.com/artifact/io.avaje.webview/avaje-webview)
 [![javadoc](https://javadoc.io/badge2/io.avaje.webview/avaje-webview/javadoc.svg?color=purple)](https://javadoc.io/doc/io.avaje.webview/avaje-webview)
 
-## avaje-webview
+## [Avaje Webview](https://avaje.io/webview/)
 
 Avaje Webview wraps native platform webview engines to provide a clean interface for building modern cross-platform GUIs.
 
