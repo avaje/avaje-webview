@@ -22,7 +22,7 @@
         <dependency>
             <groupId>io.avaje.webview</groupId>
             <artifactId>avaje-webview</artifactId>
-            <version>0.31</version>
+            <version>1.0-RC1</version>
         </dependency>
         
         <dependency>
