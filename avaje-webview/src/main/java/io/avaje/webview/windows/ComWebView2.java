@@ -28,6 +28,8 @@ final class ComWebView2 {
   private final MethodHandle addScriptOnDoc;
   private final MethodHandle removeScript;
   private final MethodHandle executeScript;
+  private final MethodHandle addWebResourceReq;
+  private final MethodHandle addWebResourceReqFilter;
 
   /**
    * Binds all vtable method handles eagerly from the given {@code ICoreWebView2} COM pointer.
@@ -63,6 +65,10 @@ final class ComWebView2 {
         Win32.resolve(ptr, 29, FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, ADDRESS));
     addWebMessageRcvd =
         Win32.resolve(ptr, 34, FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, ADDRESS));
+    addWebResourceReq =
+        Win32.resolve(ptr, 55, FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, ADDRESS));
+    addWebResourceReqFilter =
+        Win32.resolve(ptr, 57, FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, JAVA_INT));
   }
 
   /**
@@ -181,9 +187,9 @@ final class ComWebView2 {
   }
 
   /**
-   * Calls {@code ICoreWebView2::add_FrameNavigationStarting}, raised before each iframe
-   * navigation. Its event arguments are the same {@code ICoreWebView2NavigationStartingEventArgs}
-   * as {@link #addNavigationStarting}.
+   * Calls {@code ICoreWebView2::add_FrameNavigationStarting}, raised before each iframe navigation.
+   * Its event arguments are the same {@code ICoreWebView2NavigationStartingEventArgs} as {@link
+   * #addNavigationStarting}.
    *
    * @param handler COM object implementing {@code ICoreWebView2NavigationStartingEventHandler}
    */
@@ -208,6 +214,50 @@ final class ComWebView2 {
       final var _ = (int) addNewWindowReq.invokeExact(ptr, handler, pToken);
     } catch (final Throwable t) {
       throw new RuntimeException(t);
+    }
+  }
+
+  /**
+   * Calls {@code ICoreWebView2::add_WebResourceRequested}, raised for requests that match a filter
+   * from {@link #addWebResourceRequestedFilter}.
+   *
+   * @param handler COM object implementing {@code ICoreWebView2WebResourceRequestedEventHandler}
+   * @throws IllegalStateException if the HRESULT is non-zero
+   */
+  void addWebResourceRequested(MemorySegment handler) {
+    final int hr;
+    try (var a = Arena.ofConfined()) {
+      hr = (int) addWebResourceReq.invokeExact(ptr, handler, a.allocate(JAVA_LONG));
+    } catch (final Throwable t) {
+      throw new RuntimeException(t);
+    }
+    if (hr != 0) {
+      throw new IllegalStateException(
+          "add_WebResourceRequested failed: 0x" + Integer.toHexString(hr));
+    }
+  }
+
+  /**
+   * Calls {@code ICoreWebView2::AddWebResourceRequestedFilter} for every kind of resource.
+   *
+   * @param uriPattern the URLs to match, where {@code *} matches anything
+   * @throws IllegalStateException if the HRESULT is non-zero
+   */
+  void addWebResourceRequestedFilter(String uriPattern) {
+    final int hr;
+    try (var a = Arena.ofConfined()) {
+      hr =
+          (int)
+              addWebResourceReqFilter.invokeExact(
+                  ptr,
+                  a.allocateFrom(uriPattern, StandardCharsets.UTF_16LE),
+                  0 /* COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL */);
+    } catch (final Throwable t) {
+      throw new RuntimeException(t);
+    }
+    if (hr != 0) {
+      throw new IllegalStateException(
+          "AddWebResourceRequestedFilter failed: 0x" + Integer.toHexString(hr));
     }
   }
 

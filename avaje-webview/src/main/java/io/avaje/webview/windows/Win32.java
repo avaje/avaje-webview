@@ -6,20 +6,7 @@ import static java.lang.foreign.ValueLayout.JAVA_INT;
 import static java.lang.foreign.ValueLayout.JAVA_LONG;
 import static java.lang.foreign.ValueLayout.JAVA_SHORT;
 
-import java.io.IOException;
-import java.io.UncheckedIOException;
-import java.lang.foreign.Arena;
-import java.lang.foreign.FunctionDescriptor;
-import java.lang.foreign.Linker;
-import java.lang.foreign.MemoryLayout;
-import java.lang.foreign.MemorySegment;
-import java.lang.foreign.StructLayout;
-import java.lang.foreign.SymbolLookup;
-import java.lang.invoke.MethodHandle;
-import java.nio.ByteBuffer;
-import java.nio.ByteOrder;
-import java.nio.charset.StandardCharsets;
-import java.util.UUID;
+import module java.base;
 
 /**
  * Panama FFM downcall handles and helpers for {@code user32}, {@code kernel32}, {@code dwmapi},
@@ -46,6 +33,8 @@ final class Win32 {
   private static final SymbolLookup OLE32 = SymbolLookup.libraryLookup("ole32", Arena.global());
   private static final SymbolLookup SHELL32 =
       SymbolLookup.libraryLookup("shell32", Arena.global());
+  private static final SymbolLookup SHLWAPI =
+      SymbolLookup.libraryLookup("shlwapi", Arena.global());
 
   // Window style / message constants
   static final int WS_EX_APPWINDOW = 0x00040000;
@@ -101,6 +90,8 @@ final class Win32 {
   static final int KEY_WOW64_32KEY = 0x0200;
   static final int ERROR_SUCCESS = 0;
   // COM
+  /** {@code HRESULT_FROM_WIN32(ERROR_INVALID_STATE)}. */
+  static final int HRESULT_INVALID_STATE = 0x8007139F;
   static final int COINIT_APARTMENTTHREADED = 0x2;
 
   // COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC = 0
@@ -547,6 +538,10 @@ final class Win32 {
   static final MethodHandle CoTaskMemFree =
       downcall(OLE32, "CoTaskMemFree", FunctionDescriptor.ofVoid(ADDRESS));
 
+  /** {@code CoTaskMemAlloc(SIZE_T cb) -> LPVOID}, {@code NULL} on failure. */
+  static final MethodHandle CoTaskMemAlloc =
+      downcall(OLE32, "CoTaskMemAlloc", FunctionDescriptor.of(ADDRESS, JAVA_LONG));
+
   /**
    * {@code ShellExecuteW(hwnd, lpOperation, lpFile, lpParameters, lpDirectory, nShowCmd) ->
    * HINSTANCE}. The result is not a real handle: values above 32 mean success.
@@ -556,6 +551,14 @@ final class Win32 {
           SHELL32,
           "ShellExecuteW",
           FunctionDescriptor.of(ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, JAVA_INT));
+
+  /**
+   * {@code SHCreateMemStream(const BYTE* pInit, UINT cbInit) -> IStream*}. Copies {@code pInit}, and
+   * returns a stream the caller must release, or {@code NULL} on failure.
+   */
+  static final MethodHandle SHCreateMemStream =
+      downcall(
+          SHLWAPI, "SHCreateMemStream", FunctionDescriptor.of(ADDRESS, ADDRESS, JAVA_INT));
 
   private static MethodHandle downcall(SymbolLookup lib, String sym, FunctionDescriptor desc) {
     return LINKER.downcallHandle(
@@ -1020,6 +1023,19 @@ final class Win32 {
   static void coTaskMemFree(MemorySegment ptr) {
     try {
       CoTaskMemFree.invokeExact(ptr);
+    } catch (final Throwable t) {
+      /* best effort */
+    }
+  }
+
+  /** Calls {@code IUnknown::Release} on {@code comObj}, doing nothing for {@code NULL}. */
+  static void release(MemorySegment comObj) {
+    if (comObj.address() == 0) {
+      return;
+    }
+    try {
+      final var release = resolve(comObj, 2, FunctionDescriptor.of(JAVA_INT, ADDRESS));
+      final var _ = (int) release.invokeExact(comObj);
     } catch (final Throwable t) {
       /* best effort */
     }

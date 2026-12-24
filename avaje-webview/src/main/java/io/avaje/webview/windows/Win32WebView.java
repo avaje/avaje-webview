@@ -5,22 +5,7 @@ import static java.lang.foreign.ValueLayout.ADDRESS;
 import static java.lang.foreign.ValueLayout.JAVA_INT;
 import static java.lang.foreign.ValueLayout.JAVA_LONG;
 
-import java.lang.foreign.Arena;
-import java.lang.foreign.FunctionDescriptor;
-import java.lang.foreign.Linker;
-import java.lang.foreign.MemorySegment;
-import java.lang.foreign.SymbolLookup;
-import java.lang.invoke.MethodHandle;
-import java.lang.invoke.MethodHandles;
-import java.lang.invoke.MethodType;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.util.ArrayList;
-import java.util.List;
-import java.util.Map;
-import java.util.concurrent.ConcurrentLinkedQueue;
-import java.util.function.BooleanSupplier;
+import module java.base;
 
 import org.jspecify.annotations.Nullable;
 
@@ -129,16 +114,31 @@ public final class Win32WebView extends WebviewBase {
 
   private final Arena arenaStubs = Arena.ofShared();
 
+  /** References WebView2 holds on this window's COM handlers, all of them together. */
+  private final AtomicInteger handlerRefs = new AtomicInteger();
+
+  /**
+   * Closed windows whose stubs aren't freed yet. WebView2 lets go of its handlers some time after
+   * the window is gone, and calling a freed stub would crash the JVM.
+   */
+  private static final Queue<Win32WebView> retired = new ConcurrentLinkedQueue<>();
+
   private volatile MemorySegment hwnd, hwndMsg, hwndWidget;
 
   private volatile ComController controller;
   private volatile ComWebView2 webView2;
+
+  /** The {@code ICoreWebView2Environment*}, kept only when there are assets to serve. */
+  private MemorySegment environment = MemorySegment.NULL;
 
   /**
    * Tells the init pump in {@link #embedWebView2} to stop. Set by {@code doInitTasks} or by any
    * error path along the way, and volatile because the write comes from the COM callback thread.
    */
   private volatile boolean webviewReady;
+
+  /** The HRESULT that stopped initialization, or 0. */
+  private int initError;
 
   private volatile boolean closed;
   private boolean debugMode;
@@ -150,9 +150,21 @@ public final class Win32WebView extends WebviewBase {
   private volatile int minW, minH, maxW, maxH;
   private int parentOffsetX, parentOffsetY;
   private volatile boolean firstNavigationDone;
+
+  /** False until listeners had a chance to register, so the initial size reaches them. */
+  private boolean reportResizes;
+
+  // Main frame navigation state, only touched on the UI thread.
+  private final Set<Long> blockedNavigations = new HashSet<>();
+  private long startedNavigation;
+  private String startedUrl = "";
+  private String loadedUrl = "";
+
   private volatile boolean fullscreenActive;
   private int savedStyle;
   private final int[] savedRect = new int[4];
+
+  @SuppressWarnings("unused")
   private int currentDpi = Win32.DEFAULT_DPI;
 
   /**
@@ -164,8 +176,8 @@ public final class Win32WebView extends WebviewBase {
   /**
    * Re-entrant pump nesting depth, raised to 1 while {@link #nativeAddUserScript} waits for an
    * {@code AddScriptToExecuteOnDocumentCreated} completion. Above zero, {@code msgWndProc} leaves
-   * {@link #pending} alone, since such a pump only waits on COM completions, and those
-   * arrive over IPC rather than as WM_APP.
+   * {@link #pending} alone, since such a pump only waits on COM completions, and those arrive over
+   * IPC rather than as WM_APP.
    */
   private int nestedPumpDepth = 0;
 
@@ -203,6 +215,7 @@ public final class Win32WebView extends WebviewBase {
         moveParentWithChild,
         assetHandlers,
         dataDirectory);
+    freeRetired();
     Win32.coInitialize();
     Win32.enablePerMonitorDpiAwareness();
     buildWndProcStubs();
@@ -225,12 +238,42 @@ public final class Win32WebView extends WebviewBase {
         throw new RuntimeException(t);
       }
     }
+    // Runs once a message loop is going, after the caller has added its listeners.
+    dispatchImpl(
+        () -> {
+          reportResizes = true;
+          final var size = getSizeImpl();
+          fireResized(size.width(), size.height());
+        });
   }
 
   @Override
   public void run() {
     pumpLoop(() -> windowDestroyed);
-    arenaStubs.close();
+    if (windowDestroyed) {
+      // Drops any queued WM_APP, which would otherwise reach msgWndProc after it is freed.
+      final var messageWindow = hwndMsg;
+      hwndMsg = MemorySegment.NULL;
+      try {
+        final var _ = (int) Win32.DestroyWindow.invokeExact(messageWindow);
+      } catch (final Throwable t) {
+        throw new RuntimeException(t);
+      }
+      retired.add(this);
+    }
+    freeRetired();
+  }
+
+  /** Frees the stubs of closed windows that WebView2 no longer refers to. */
+  private static void freeRetired() {
+    retired.removeIf(
+        window -> {
+          if (window.handlerRefs.get() > 0) {
+            return false;
+          }
+          window.arenaStubs.close();
+          return true;
+        });
   }
 
   @Override
@@ -252,6 +295,8 @@ public final class Win32WebView extends WebviewBase {
     if (controller != null) {
       controller.close();
     }
+    Win32.release(environment);
+    environment = MemorySegment.NULL;
     if (hwnd != null && hwnd.address() != 0) {
       try {
         final var _ = (int) Win32.DestroyWindow.invokeExact(hwnd);
@@ -276,7 +321,9 @@ public final class Win32WebView extends WebviewBase {
 
   @Override
   protected String getPageUrlImpl() {
-    return webView2.getSource();
+    // WebView2 reports an empty source for data: pages.
+    final var source = webView2.getSource();
+    return source.isEmpty() ? loadedUrl : source;
   }
 
   @Override
@@ -414,9 +461,10 @@ public final class Win32WebView extends WebviewBase {
   @Override
   protected void dispatchImpl(Runnable r) {
     pending.add(r);
-    if (hwndMsg != null && hwndMsg.address() != 0) {
+    final var messageWindow = hwndMsg;
+    if (messageWindow != null && messageWindow.address() != 0) {
       try {
-        final var _ = (int) Win32.PostMessageW.invokeExact(hwndMsg, Win32.WM_APP, 0L, 0L);
+        final var _ = (int) Win32.PostMessageW.invokeExact(messageWindow, Win32.WM_APP, 0L, 0L);
       } catch (final Throwable t) {
         throw new RuntimeException(t);
       }
@@ -641,8 +689,8 @@ public final class Win32WebView extends WebviewBase {
    *   <li>{@link Win32#WM_SIZE}: resizes the widget child window to match the new client area.
    *   <li>{@link Win32#WM_ACTIVATE}: moves WebView2 focus to the controller on activation.
    *   <li>{@link Win32#WM_GETMINMAXINFO}: enforces min/max size constraints.
-   *   <li>{@link Win32#WM_SETTINGCHANGE}: re-applies dark mode when the system color scheme
-   *       changes ({@code ImmersiveColorSet} area).
+   *   <li>{@link Win32#WM_SETTINGCHANGE}: re-applies dark mode when the system color scheme changes
+   *       ({@code ImmersiveColorSet} area).
    * </ul>
    */
   @SuppressWarnings("unused")
@@ -660,7 +708,7 @@ public final class Win32WebView extends WebviewBase {
       }
       case Win32.WM_SIZE -> {
         resizeWidget(hWnd);
-        if (hwnd != null && wParam != Win32.SIZE_MINIMIZED) {
+        if (reportResizes && wParam != Win32.SIZE_MINIMIZED) {
           final var width = (int) (lParam & 0xFFFF);
           final var height = (int) ((lParam >> 16) & 0xFFFF);
           fireResized(toLogical(width), toLogical(height));
@@ -897,9 +945,9 @@ public final class Win32WebView extends WebviewBase {
   }
 
   /**
-   * Registers a Win32 window class with the given WndProc stub. The 80-byte {@code WNDCLASSEXW}
-   * is filled by offset rather than through a named layout, since it is written once and never
-   * read back.
+   * Registers a Win32 window class with the given WndProc stub. The 80-byte {@code WNDCLASSEXW} is
+   * filled by offset rather than through a named layout, since it is written once and never read
+   * back.
    */
   private static void registerClass(
       Arena a, MemorySegment hInstance, String cls, MemorySegment proc) {
@@ -934,8 +982,14 @@ public final class Win32WebView extends WebviewBase {
       } else {
         final var appData = System.getenv("APPDATA");
         userData =
-            (appData == null ? System.getProperty("user.home") : appData) + "\\avaje-webview";
+            (appData == null ? System.getProperty("user.home") : appData)
+                + "\\avaje-webview"
+                + schemeSuffix();
       }
+      final var options =
+          assetHandlers.isEmpty()
+              ? MemorySegment.NULL
+              : ComEnvironmentOptions.forSchemes(assetHandlers.keySet());
       int hr;
       if (USE_LOADER_DLL) {
         try (var a = Arena.ofConfined()) {
@@ -944,7 +998,7 @@ public final class Win32WebView extends WebviewBase {
                   CREATE_ENV_FN.invokeExact(
                       MemorySegment.NULL,
                       a.allocateFrom(userData, StandardCharsets.UTF_16LE),
-                      MemorySegment.NULL,
+                      options,
                       combinedHandler);
         }
       } else {
@@ -955,13 +1009,13 @@ public final class Win32WebView extends WebviewBase {
                       1 /* isBuiltin */,
                       0 /* installed */,
                       a.allocateFrom(userData, StandardCharsets.UTF_16LE),
-                      MemorySegment.NULL,
+                      options,
                       combinedHandler);
         }
       }
       if (hr != 0) {
         throw new RuntimeException(
-            "CreateCoreWebView2Environment failed: 0x" + Integer.toHexString(hr));
+            "CreateCoreWebView2Environment failed: " + describeInitError(hr));
       }
     } catch (final Throwable t) {
       throw new RuntimeException(t);
@@ -972,8 +1026,25 @@ public final class Win32WebView extends WebviewBase {
     // AddScriptToExecuteOnDocumentCreated completions.
     pumpLoop(() -> webviewReady);
     if (webView2 == null) {
-      throw new RuntimeException("WebView2 initialization failed");
+      throw new RuntimeException("WebView2 initialization failed: " + describeInitError(initError));
     }
+  }
+
+  /**
+   * Sets the default data directory apart by asset schemes, as WebView2 refuses to open one that is
+   * in use with different schemes.
+   */
+  private String schemeSuffix() {
+    return assetHandlers.isEmpty()
+        ? ""
+        : "-" + String.join(",", new TreeSet<>(assetHandlers.keySet()));
+  }
+
+  private static String describeInitError(int hr) {
+    final var code = "0x" + Integer.toHexString(hr);
+    return hr == Win32.HRESULT_INVALID_STATE
+        ? code + ", the data directory is in use by a window with different asset schemes"
+        : code;
   }
 
   private MemorySegment buildCombinedHandler() {
@@ -1009,8 +1080,13 @@ public final class Win32WebView extends WebviewBase {
 
   private int onEnvCompleted(int hr, MemorySegment env) {
     if (hr != 0) {
+      initError = hr;
       webviewReady = true;
       return hr;
+    }
+    if (!assetHandlers.isEmpty()) {
+      nativeAddRef(env);
+      environment = env;
     }
     // The same object serves as the ctrl handler: QI hands back self for whatever interface
     // WebView2 asks about, including ICoreWebView2CreateCoreWebView2ControllerCompletedHandler.
@@ -1023,6 +1099,7 @@ public final class Win32WebView extends WebviewBase {
                   createCtrl, FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, ADDRESS));
       final var createHr = (int) mh.invokeExact(env, hwndWidget, combinedHandler);
       if (createHr != 0) {
+        initError = createHr;
         webviewReady = true;
       }
     } catch (final Throwable t) {
@@ -1034,6 +1111,7 @@ public final class Win32WebView extends WebviewBase {
 
   private int onCtrlCompleted(int hr, MemorySegment ctrlPtr) {
     if (hr != 0) {
+      initError = hr;
       webviewReady = true;
       return hr;
     }
@@ -1056,6 +1134,9 @@ public final class Win32WebView extends WebviewBase {
     addProcessFailedHandler();
     addNavigationStartingHandler();
     addNewWindowHandler();
+    if (!assetHandlers.isEmpty()) {
+      addAssetHandler();
+    }
 
     // Settings, scripts, resize and show all need IPC, so they wait for msgWndProc to run them
     // on a stack that isn't inside a WebView2 callback.
@@ -1113,57 +1194,103 @@ public final class Win32WebView extends WebviewBase {
 
   @SuppressWarnings("unused")
   public int onNavigationCompleted(MemorySegment self, MemorySegment sender, MemorySegment args) {
+    // ICoreWebView2NavigationCompletedEventArgs: vtable[5] get_NavigationId
+    final var navigation = navigationId(args, 5);
+    if (blockedNavigations.remove(navigation)) {
+      // Cancelling a navigation completes it too, but no page was loaded.
+      return 0;
+    }
+    if (navigation == startedNavigation) {
+      loadedUrl = startedUrl;
+    }
     if (!firstNavigationDone) {
       firstNavigationDone = true;
       if (visibleRequested) {
         revealWindow();
       }
     }
-    firePageLoaded(webView2.getSource());
+    firePageLoaded(getPageUrlImpl());
     return 0;
   }
 
   private void addNavigationStartingHandler() {
     try {
-      final var mh =
-          MethodHandles.lookup()
-              .findVirtual(
-                  Win32WebView.class,
-                  "onNavigationStarting",
-                  MethodType.methodType(
-                      int.class, MemorySegment.class, MemorySegment.class, MemorySegment.class))
-              .bindTo(this);
-      final var handler =
-          buildComObject(
-              Linker.nativeLinker()
-                  .upcallStub(
-                      mh, FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, ADDRESS), arenaStubs));
-      webView2.addNavigationStarting(handler);
-      webView2.addFrameNavigationStarting(handler);
+      final var type =
+          MethodType.methodType(
+              int.class, MemorySegment.class, MemorySegment.class, MemorySegment.class);
+      final var descriptor = FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, ADDRESS);
+      final var lookup = MethodHandles.lookup();
+      final var linker = Linker.nativeLinker();
+      final var main =
+          lookup.findVirtual(Win32WebView.class, "onNavigationStarting", type).bindTo(this);
+      final var frame =
+          lookup.findVirtual(Win32WebView.class, "onFrameNavigationStarting", type).bindTo(this);
+      webView2.addNavigationStarting(
+          buildComObject(linker.upcallStub(main, descriptor, arenaStubs)));
+      webView2.addFrameNavigationStarting(
+          buildComObject(linker.upcallStub(frame, descriptor, arenaStubs)));
     } catch (final ReflectiveOperationException e) {
       throw new RuntimeException(e);
     }
   }
 
-  /**
-   * Handles both NavigationStarting (main frame) and FrameNavigationStarting (iframes), which share
-   * one event argument type. A blocked navigation is cancelled through {@code put_Cancel}.
-   */
+  /** Handles NavigationStarting, for the main frame. */
   @SuppressWarnings("unused")
   public int onNavigationStarting(MemorySegment self, MemorySegment sender, MemorySegment args) {
     try {
-      // ICoreWebView2NavigationStartingEventArgs: vtable[3] get_Uri, vtable[8] put_Cancel
-      if (!fireNavigationRequested(argsUri(args))) {
-        final var putCancel =
-            Linker.nativeLinker()
-                .downcallHandle(
-                    Win32.vtableFn(args, 8), FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT));
-        final var _ = (int) putCancel.invokeExact(args, 1);
+      // ICoreWebView2NavigationStartingEventArgs: vtable[9] get_NavigationId
+      final var navigation = navigationId(args, 9);
+      final var url = argsUri(args);
+      if (cancelIfBlocked(args, url)) {
+        blockedNavigations.add(navigation);
+      } else {
+        startedNavigation = navigation;
+        startedUrl = url;
       }
     } catch (final Throwable t) {
       log.log(ERROR, "NavigationStarting handler failed", t);
     }
     return 0;
+  }
+
+  /** Handles FrameNavigationStarting, for iframes. */
+  @SuppressWarnings("unused")
+  public int onFrameNavigationStarting(
+      MemorySegment self, MemorySegment sender, MemorySegment args) {
+    try {
+      cancelIfBlocked(args, argsUri(args));
+    } catch (final Throwable t) {
+      log.log(ERROR, "FrameNavigationStarting handler failed", t);
+    }
+    return 0;
+  }
+
+  /**
+   * Cancels the navigation through {@code put_Cancel} if an {@code onNavigate} check blocks it.
+   *
+   * @return whether it was blocked
+   */
+  private boolean cancelIfBlocked(MemorySegment args, String url) throws Throwable {
+    if (fireNavigationRequested(url)) {
+      return false;
+    }
+    // ICoreWebView2NavigationStartingEventArgs: vtable[8] put_Cancel
+    final var putCancel =
+        Win32.resolve(args, 8, FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT));
+    final var _ = (int) putCancel.invokeExact(args, 1);
+    return true;
+  }
+
+  /** Reads {@code get_NavigationId}, whose vtable index differs between event arguments. */
+  private static long navigationId(MemorySegment args, int idx) {
+    try (var a = Arena.ofConfined()) {
+      final var pId = a.allocate(JAVA_LONG);
+      final var getId = Win32.resolve(args, idx, FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS));
+      final var _ = (int) getId.invokeExact(args, pId);
+      return pId.get(JAVA_LONG, 0);
+    } catch (final Throwable t) {
+      throw new RuntimeException(t);
+    }
   }
 
   private void addNewWindowHandler() {
@@ -1183,6 +1310,30 @@ public final class Win32WebView extends WebviewBase {
                       mh, FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, ADDRESS), arenaStubs)));
     } catch (final ReflectiveOperationException e) {
       throw new RuntimeException(e);
+    }
+  }
+
+  /** Routes requests for the asset schemes to {@link WinAssets}. */
+  private void addAssetHandler() {
+    try {
+      final var mh =
+          MethodHandles.lookup()
+              .findVirtual(
+                  WinAssets.class,
+                  "onRequested",
+                  MethodType.methodType(
+                      int.class, MemorySegment.class, MemorySegment.class, MemorySegment.class))
+              .bindTo(new WinAssets(environment, this::serveAsset));
+      webView2.addWebResourceRequested(
+          buildComObject(
+              Linker.nativeLinker()
+                  .upcallStub(
+                      mh, FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, ADDRESS), arenaStubs)));
+    } catch (final ReflectiveOperationException e) {
+      throw new RuntimeException(e);
+    }
+    for (final var scheme : assetHandlers.keySet()) {
+      webView2.addWebResourceRequestedFilter(WinAssets.filter(scheme));
     }
   }
 
@@ -1519,14 +1670,15 @@ public final class Win32WebView extends WebviewBase {
             Linker.nativeLinker()
                 .upcallStub(
                     MethodHandles.lookup()
-                        .findStatic(
+                        .findVirtual(
                             Win32WebView.class,
                             "comQI",
                             MethodType.methodType(
                                 int.class,
                                 MemorySegment.class,
                                 MemorySegment.class,
-                                MemorySegment.class)),
+                                MemorySegment.class))
+                        .bindTo(this),
                     FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, ADDRESS),
                     arenaStubs);
       } catch (final ReflectiveOperationException e) {
@@ -1543,10 +1695,11 @@ public final class Win32WebView extends WebviewBase {
             Linker.nativeLinker()
                 .upcallStub(
                     MethodHandles.lookup()
-                        .findStatic(
+                        .findVirtual(
                             Win32WebView.class,
                             "comAddRef",
-                            MethodType.methodType(long.class, MemorySegment.class)),
+                            MethodType.methodType(long.class, MemorySegment.class))
+                        .bindTo(this),
                     FunctionDescriptor.of(JAVA_LONG, ADDRESS),
                     arenaStubs);
       } catch (final ReflectiveOperationException e) {
@@ -1563,10 +1716,11 @@ public final class Win32WebView extends WebviewBase {
             Linker.nativeLinker()
                 .upcallStub(
                     MethodHandles.lookup()
-                        .findStatic(
+                        .findVirtual(
                             Win32WebView.class,
                             "comRelease",
-                            MethodType.methodType(long.class, MemorySegment.class)),
+                            MethodType.methodType(long.class, MemorySegment.class))
+                        .bindTo(this),
                     FunctionDescriptor.of(JAVA_LONG, ADDRESS),
                     arenaStubs);
       } catch (final ReflectiveOperationException e) {
@@ -1578,27 +1732,27 @@ public final class Win32WebView extends WebviewBase {
 
   /**
    * {@code IUnknown::QueryInterface}, returning the object itself whatever is asked for. WebView2
-   * only ever queries interfaces this handler is meant to implement. Lifetime comes from {@link
-   * #arenaStubs}, not from COM reference counting.
+   * only ever queries interfaces this handler is meant to implement.
    */
   @SuppressWarnings("unused")
-  private static int comQI(MemorySegment self, MemorySegment iid, MemorySegment ppv) {
+  private int comQI(MemorySegment self, MemorySegment iid, MemorySegment ppv) {
     if (ppv.address() != 0) {
+      handlerRefs.incrementAndGet();
       ppv.reinterpret(ADDRESS.byteSize()).set(ADDRESS, 0, self);
     }
     return 0; // S_OK
   }
 
-  /** {@code IUnknown::AddRef}. No count kept, {@link #arenaStubs} owns the lifetime. */
+  /** {@code IUnknown::AddRef}, counted for the whole window in {@link #handlerRefs}. */
   @SuppressWarnings("unused")
-  private static long comAddRef(MemorySegment self) {
-    return 1;
+  private long comAddRef(MemorySegment self) {
+    return handlerRefs.incrementAndGet();
   }
 
-  /** {@code IUnknown::Release}. No count kept, {@link #arenaStubs} owns the lifetime. */
+  /** {@code IUnknown::Release}. Nothing is freed here, see {@link #freeRetired}. */
   @SuppressWarnings("unused")
-  private static long comRelease(MemorySegment self) {
-    return 1;
+  private long comRelease(MemorySegment self) {
+    return handlerRefs.decrementAndGet();
   }
 
   /// Calls IUnknown::AddRef on a native COM object to keep it alive past the current callback.

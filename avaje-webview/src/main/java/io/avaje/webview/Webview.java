@@ -677,8 +677,6 @@ public interface Webview extends Closeable, Runnable {
      * frontend gets a real origin where ES modules, {@code fetch} and {@code localStorage} work as
      * they do on the web. Call it once per scheme.
      *
-     * @implNote Linux and macOS only for now. On Windows {@link #build()} throws {@link
-     *     UnsupportedOperationException} when a scheme has been registered.
      * @param scheme a lowercase alphanumeric name (you can also have {@code -})
      * @param handler answers the page's requests on the UI thread
      * @return this builder

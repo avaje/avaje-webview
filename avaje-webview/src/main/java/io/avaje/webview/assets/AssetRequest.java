@@ -9,7 +9,7 @@ import io.avaje.webview.Webview;
  * Webview.Builder#assets(String, AssetHandler)}.
  *
  * @param method the HTTP method, such as {@code "GET"}
- * @param uri the full URL the page asked for, in the platform's form (see {@link
+ * @param uri the full URL the page asked for (see {@link
  *     Webview#assetUrl(String, String)})
  */
 public record AssetRequest(String method, URI uri) {

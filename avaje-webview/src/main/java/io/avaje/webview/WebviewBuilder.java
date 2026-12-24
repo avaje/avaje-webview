@@ -238,9 +238,6 @@ final class WebviewBuilder implements Builder {
   private WebviewBase createForPlatform() {
     final var os = System.getProperty("os.name", "").toLowerCase();
     if (os.contains("win")) {
-      if (!assetHandlers.isEmpty()) {
-        throw new UnsupportedOperationException("assets(...) is not supported on Windows yet");
-      }
       return new Win32WebView(
           enableDeveloperTools,
           redirectConsole,
