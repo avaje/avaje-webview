@@ -1202,7 +1202,7 @@ class WebviewIntegrationTest {
                           body, AssetHandler.contentType(request.path()).split(";")[0]);
                 })
             .dataDirectory(dataDir)
-            .navigate(Webview.assetUrl("app", "/index.html"))
+            .navigate("app://localhost/index.html")
             .build()) {
       w.bind(
           "__report__",
@@ -1215,8 +1215,7 @@ class WebviewIntegrationTest {
     } finally {
       deleteQuietly(dataDir);
     }
-    final var origin = Webview.assetUrl("app", "/").replaceAll("/$", "");
-    assertEquals("[\"" + origin + "\",42,7,\"v\",404,true]", report.get().replace(" ", ""));
+    assertEquals("[\"app://localhost\",42,7,\"v\",404,true]", report.get().replace(" ", ""));
   }
 
   @Test

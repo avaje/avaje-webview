@@ -56,21 +56,6 @@ public interface Webview extends Closeable, Runnable {
   }
 
   /**
-   * Returns the URL of {@code path} under a scheme registered with {@link Builder#assets(String,
-   * AssetHandler)}.
-   *
-   * <p>For scheme {@code app} and path {@code /index.html} that is {@code
-   * app://localhost/index.html}.
-   *
-   * @param scheme the scheme given to {@link Builder#assets(String, AssetHandler)}
-   * @param path the path, such as {@code "/index.html"}. a missing leading {@code /} is added
-   * @return the absolute URL
-   */
-  static String assetUrl(@NonNull String scheme, @NonNull String path) {
-    return WebviewUtil.assetOrigin(scheme) + (path.startsWith("/") ? path : "/" + path);
-  }
-
-  /**
    * Returns the native window handle/pointer.
    *
    * <p>Direct access to native memory. Only worth reaching for when integrating with another

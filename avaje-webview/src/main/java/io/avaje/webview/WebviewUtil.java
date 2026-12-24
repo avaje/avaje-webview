@@ -85,11 +85,6 @@ final class WebviewUtil {
     return scheme;
   }
 
-  static String assetOrigin(String scheme) {
-    checkAssetScheme(scheme);
-    return scheme + "://localhost";
-  }
-
   static String getExceptionStack(@NonNull Throwable e) {
     final var sw = new StringWriter();
     final var pw = new PrintWriter(sw);

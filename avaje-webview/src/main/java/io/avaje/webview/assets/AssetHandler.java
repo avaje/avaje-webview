@@ -13,7 +13,7 @@ import module org.jspecify;
  * {@snippet :
  * Webview.builder()
  *     .assets("app", AssetHandler.classpath("/web"))
- *     .navigate(Webview.assetUrl("app", "/index.html"))
+ *     .navigate("app://localhost/index.html")
  *     .build()
  *     .run();
  * }

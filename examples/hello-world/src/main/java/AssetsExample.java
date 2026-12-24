@@ -25,7 +25,7 @@ void main() {
           .height(480)
           .assets("app", handler)
           .dataDirectory(Path.of(System.getProperty("user.home"), ".avaje-webview-assets-example"))
-          .navigate(Webview.assetUrl("app", "/index.html"))
+          .navigate("app://localhost/index.html")
           .build();
 
   // needs JVM argument -XstartOnFirstThread on macOS
