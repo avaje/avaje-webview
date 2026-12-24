@@ -2,7 +2,6 @@ package io.avaje.webview.windows;
 
 import static java.lang.System.Logger.Level.ERROR;
 import static java.lang.foreign.ValueLayout.ADDRESS;
-import static java.lang.foreign.ValueLayout.JAVA_BYTE;
 import static java.lang.foreign.ValueLayout.JAVA_INT;
 
 import module java.base;
@@ -76,7 +75,7 @@ final class WinAssets {
       if (body.length > 0) {
         stream =
             (MemorySegment)
-                Win32.SHCreateMemStream.invokeExact(a.allocateFrom(JAVA_BYTE, body), body.length);
+                Win32.SHCreateMemStream.invokeExact(MemorySegment.ofArray(body), body.length);
         if (stream.address() == 0) {
           throw new IllegalStateException("SHCreateMemStream failed");
         }

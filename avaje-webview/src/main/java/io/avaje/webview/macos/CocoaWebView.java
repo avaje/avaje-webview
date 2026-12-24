@@ -876,6 +876,9 @@ public final class CocoaWebView extends WebviewBase {
       return;
     }
     closed = true;
+    if (!assetHandlers.isEmpty()) {
+      MacAssets.detach(wkWebView);
+    }
     if (parentWindow.address() != 0) {
       MacOSHelper.removeChildWindow(parentWindow, nsWindow);
       MacOSHelper.removeClickGuard(parentClickGuard);
@@ -1017,7 +1020,7 @@ public final class CocoaWebView extends WebviewBase {
       final var config = send0(send0(WKConfig, sel(a, "alloc")), sel(a, "init"));
 
       if (!assetHandlers.isEmpty()) {
-        MacAssets.install(a, callbackArena, config, assetHandlers.keySet(), this::serveAsset);
+        MacAssets.install(a, config, assetHandlers.keySet());
       }
       if (dataDirectory != null) {
         MacAssets.useDataStore(a, config, dataDirectory);
@@ -1069,6 +1072,9 @@ public final class CocoaWebView extends WebviewBase {
                   (double) width,
                   (double) height,
                   config);
+      if (!assetHandlers.isEmpty()) {
+        MacAssets.attach(wkWebView, this::serveAsset);
+      }
 
       if (debug) {
         // WKWebView.inspectable landed in macOS 13.3, and objc_msgSend on a selector the class

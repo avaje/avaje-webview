@@ -118,10 +118,10 @@ public final class Win32WebView extends WebviewBase {
   private final AtomicInteger handlerRefs = new AtomicInteger();
 
   /**
-   * Closed windows whose stubs aren't freed yet. WebView2 lets go of its handlers some time after
+   * Stubs of closed windows that aren't freed yet. WebView2 lets go of its handlers some time after
    * the window is gone, and calling a freed stub would crash the JVM.
    */
-  private static final Queue<Win32WebView> retired = new ConcurrentLinkedQueue<>();
+  private static final Queue<Retired> retired = new ConcurrentLinkedQueue<>();
 
   private volatile MemorySegment hwnd, hwndMsg, hwndWidget;
 
@@ -256,7 +256,7 @@ public final class Win32WebView extends WebviewBase {
       } catch (final Throwable t) {
         throw new RuntimeException(t);
       }
-      retired.add(this);
+      retired.add(new Retired(arenaStubs, handlerRefs));
     }
     freeRetired();
   }
@@ -265,10 +265,10 @@ public final class Win32WebView extends WebviewBase {
   private static void freeRetired() {
     retired.removeIf(
         window -> {
-          if (window.handlerRefs.get() > 0) {
+          if (window.handlerRefs().get() > 0) {
             return false;
           }
-          window.arenaStubs.close();
+          window.stubs().close();
           return true;
         });
   }
@@ -1753,4 +1753,10 @@ public final class Win32WebView extends WebviewBase {
     } catch (final Throwable ignored) {
     }
   }
+
+  /**
+   * What {@link #freeRetired} needs of a closed window: its stub arena, and the references WebView2
+   * still holds on those stubs.
+   */
+  private record Retired(Arena stubs, AtomicInteger handlerRefs) {}
 }

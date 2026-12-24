@@ -78,10 +78,10 @@ final class AssetHandlers {
     return path;
   }
 
-  record ClasspathHandler(ClassResourceLoader loader, String root) implements AssetHandler {
+  record ClasspathHandler(Class<?> anchor, String root) implements AssetHandler {
 
     ClasspathHandler {
-      Objects.requireNonNull(loader);
+      Objects.requireNonNull(anchor);
       var trimmed = root;
       while (trimmed.startsWith("/")) {
         trimmed = trimmed.substring(1);
@@ -98,13 +98,26 @@ final class AssetHandlers {
       if (relative == null) {
         return null;
       }
-      final var url = loader.loadResource(root.isEmpty() ? relative : root + "/" + relative);
+      final var url = find(root.isEmpty() ? relative : root + "/" + relative);
       if (url == null || isDirectory(url)) {
         return null;
       }
       try (var in = url.openStream()) {
         return AssetResponse.ok(in.readAllBytes(), contentType(relative));
       }
+    }
+
+    private @Nullable URL find(String name) {
+      final var url = anchor.getResource("/" + name);
+      if (url != null) {
+        return url;
+      }
+      final var system = ClassLoader.getSystemResource(name);
+      if (system != null) {
+        return system;
+      }
+      final var context = Thread.currentThread().getContextClassLoader();
+      return context == null ? null : context.getResource(name);
     }
 
     private static boolean isDirectory(URL url) {

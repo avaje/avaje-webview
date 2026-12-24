@@ -558,7 +558,10 @@ final class Win32 {
    */
   static final MethodHandle SHCreateMemStream =
       downcall(
-          SHLWAPI, "SHCreateMemStream", FunctionDescriptor.of(ADDRESS, ADDRESS, JAVA_INT));
+          SHLWAPI,
+          "SHCreateMemStream",
+          FunctionDescriptor.of(ADDRESS, ADDRESS, JAVA_INT),
+          Linker.Option.critical(true));
 
   /** {@code HRESULT (*)(this)}, called through a function pointer as the first argument. */
   private static final MethodHandle COM_CALL =
@@ -568,10 +571,12 @@ final class Win32 {
   private static final MethodHandle COM_CALL_PTR =
       LINKER.downcallHandle(FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS));
 
-  private static MethodHandle downcall(SymbolLookup lib, String sym, FunctionDescriptor desc) {
+  private static MethodHandle downcall(
+      SymbolLookup lib, String sym, FunctionDescriptor desc, Linker.Option... options) {
     return LINKER.downcallHandle(
         lib.find(sym).orElseThrow(() -> new UnsatisfiedLinkError("Symbol not found: " + sym)),
-        desc);
+        desc,
+        options);
   }
 
   /** Returns the {@code HMODULE} for the current process (equivalent to passing {@code NULL}). */

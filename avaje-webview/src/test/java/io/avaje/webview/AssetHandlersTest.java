@@ -12,7 +12,6 @@ import org.junit.jupiter.api.io.TempDir;
 
 import io.avaje.webview.assets.AssetHandler;
 import io.avaje.webview.assets.AssetRequest;
-import io.avaje.webview.assets.ClassResourceLoader;
 
 class AssetHandlersTest {
 
@@ -65,7 +64,7 @@ class AssetHandlersTest {
 
   @Test
   void classpathServesResources() throws Exception {
-    final var handler = AssetHandler.classpath(ClassResourceLoader.fromClass(getClass()), "/");
+    final var handler = AssetHandler.classpath(getClass(), "/");
     final var page = handler.handle(get("app://localhost/test-page.html"));
     assertEquals(200, page.status());
     assertEquals("text/html; charset=utf-8", page.contentType());
@@ -76,11 +75,12 @@ class AssetHandlersTest {
   }
 
   @Test
-  void resourceLoaderFallsBackToTheClassLoaders() {
+  void classpathFallsBackToTheClassLoaders() throws Exception {
     // String's module has no such resource, so these come from the class loaders.
-    final var loader = ClassResourceLoader.fromClass(String.class);
-    assertNotNull(loader.loadResource("test-page.html"));
-    assertNotNull(loader.loadResource("/test-page.html"));
-    assertNull(loader.loadResource("/missing.html"));
+    for (final var root : List.of("", "/")) {
+      final var handler = AssetHandler.classpath(String.class, root);
+      assertNotNull(handler.handle(get("app://localhost/test-page.html")));
+      assertNull(handler.handle(get("app://localhost/missing.html")));
+    }
   }
 }

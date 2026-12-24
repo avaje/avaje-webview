@@ -4,6 +4,10 @@ import module java.base;
 
 import module org.jspecify;
 
+import io.avaje.webview.Webview;
+import io.avaje.webview.assets.AssetHandlers.ClasspathHandler;
+import io.avaje.webview.assets.AssetHandlers.DirectoryHandler;
+
 /**
  * Serves the app's own files to the page without a local HTTP server. Register one with {@link
  * Webview.Builder#assets(String, AssetHandler)}.
@@ -35,30 +39,31 @@ public interface AssetHandler {
    * {@code /} serves its {@code index.html}.
    *
    * <p>On the module path this only finds resources outside any package, or in packages their
-   * module opens. Use {@link #classpath(ClassResourceLoader, String)} with {@link
-   * ClassResourceLoader#fromClass(Class)} on a class of your own to reach the rest.
+   * module opens. Use {@link #classpath(Class, String)} with a class of your own to reach the rest.
    *
    * @param root the resource folder, such as {@code "/web"}
    * @return the handler
    */
   static AssetHandler classpath(String root) {
-    return classpath(ClassResourceLoader.fromClass(AssetHandler.class), root);
+    return classpath(AssetHandler.class, root);
   }
 
   /**
-   * Serves resources under {@code root} through the given loader. A request for {@code /} or any
-   * path ending in {@code /} serves its {@code index.html}.
+   * Serves resources under {@code root}, looked up through {@code anchor}. On the module path that
+   * finds them in the anchor's own module, packages it doesn't open included. Resources it can't
+   * find are then looked for through the system and the thread context class loaders. A request
+   * for {@code /} or any path ending in {@code /} serves its {@code index.html}.
    *
    * {@snippet :
-   * AssetHandler.classpath(ClassResourceLoader.fromClass(MyApp.class), "/web")
+   * AssetHandler.classpath(MyApp.class, "/web")
    * }
    *
-   * @param loader finds the resources
+   * @param anchor a class in the module or jar that holds the resources
    * @param root the resource folder, such as {@code "/web"}
    * @return the handler
    */
-  static AssetHandler classpath(ClassResourceLoader loader, String root) {
-    return new AssetHandlers.ClasspathHandler(loader, root);
+  static AssetHandler classpath(Class<?> anchor, String root) {
+    return new ClasspathHandler(anchor, root);
   }
 
   /**
@@ -69,7 +74,7 @@ public interface AssetHandler {
    * @return the handler
    */
   static AssetHandler directory(Path root) {
-    return new AssetHandlers.DirectoryHandler(root);
+    return new DirectoryHandler(root);
   }
 
   /**
