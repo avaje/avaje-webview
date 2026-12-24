@@ -28,10 +28,32 @@ import io.avaje.webview.windows.Win32WebView;
 
 final class WebviewUtil {
 
+  private static final Set<String> RESERVED_SCHEMES =
+      Set.of(
+          "about",
+          "blob",
+          "chrome",
+          "data",
+          "devtools",
+          "edge",
+          "file",
+          "ftp",
+          "http",
+          "https",
+          "javascript",
+          "mailto",
+          "resource",
+          "view-source",
+          "webkit",
+          "ws",
+          "wss");
+
+  private static final Pattern SCHEME = Pattern.compile("[a-z][a-z0-9-]*");
+
   /** Opens a web or mail link with whatever app the operating system uses for it. */
   static void openExternal(URI uri) {
     final var scheme = uri.getScheme() == null ? "" : uri.getScheme().toLowerCase(Locale.ROOT);
-    if (!scheme.equals("http") && !scheme.equals("https") && !scheme.equals("mailto")) {
+    if (!"http".equals(scheme) && !"https".equals(scheme) && !"mailto".equals(scheme)) {
       throw new IllegalArgumentException("Only http, https and mailto URIs can be opened: " + uri);
     }
     final var os = System.getProperty("os.name", "").toLowerCase(Locale.ROOT);
@@ -49,6 +71,23 @@ final class WebviewUtil {
     } catch (final IOException e) {
       throw new UncheckedIOException("Could not run " + command + " for " + uri, e);
     }
+  }
+
+  static String checkAssetScheme(String scheme) {
+    if (!SCHEME.matcher(scheme).matches() || scheme.endsWith("-")) {
+      throw new IllegalArgumentException(
+          "Asset scheme must be lowercase letters, digits and '-', starting with a letter: "
+              + scheme);
+    }
+    if (RESERVED_SCHEMES.contains(scheme)) {
+      throw new IllegalArgumentException("Asset scheme is already used by the browser: " + scheme);
+    }
+    return scheme;
+  }
+
+  static String assetOrigin(String scheme) {
+    checkAssetScheme(scheme);
+    return scheme + "://localhost";
   }
 
   static String getExceptionStack(@NonNull Throwable e) {

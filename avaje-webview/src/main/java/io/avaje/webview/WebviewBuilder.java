@@ -1,8 +1,15 @@
 package io.avaje.webview;
 
 import java.lang.foreign.MemorySegment;
+import java.nio.file.Path;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.Objects;
+
+import org.jspecify.annotations.Nullable;
 
 import io.avaje.webview.Webview.Builder;
+import io.avaje.webview.assets.AssetHandler;
 import io.avaje.webview.linux.GtkWebView;
 import io.avaje.webview.macos.CocoaWebView;
 import io.avaje.webview.windows.Win32WebView;
@@ -29,6 +36,8 @@ final class WebviewBuilder implements Builder {
   private boolean transparent;
   private boolean showOnFirstLoad = true;
   private int minWidth, minHeight, maxWidth, maxHeight = -1;
+  private final Map<String, AssetHandler> assetHandlers = new LinkedHashMap<>();
+  private @Nullable Path dataDirectory;
 
   WebviewBuilder() {}
 
@@ -168,6 +177,21 @@ final class WebviewBuilder implements Builder {
   }
 
   @Override
+  public WebviewBuilder assets(String scheme, AssetHandler handler) {
+    WebviewUtil.checkAssetScheme(scheme);
+    if (assetHandlers.putIfAbsent(scheme, Objects.requireNonNull(handler)) != null) {
+      throw new IllegalArgumentException("Asset scheme already has a handler: " + scheme);
+    }
+    return this;
+  }
+
+  @Override
+  public WebviewBuilder dataDirectory(Path dataDirectory) {
+    this.dataDirectory = Objects.requireNonNull(dataDirectory);
+    return this;
+  }
+
+  @Override
   public Webview build() {
     final WebviewBase view = createForPlatform();
     if (!showOnFirstLoad) {
@@ -214,6 +238,9 @@ final class WebviewBuilder implements Builder {
   private WebviewBase createForPlatform() {
     final var os = System.getProperty("os.name", "").toLowerCase();
     if (os.contains("win")) {
+      if (!assetHandlers.isEmpty()) {
+        throw new UnsupportedOperationException("assets(...) is not supported on Windows yet");
+      }
       return new Win32WebView(
           enableDeveloperTools,
           redirectConsole,
@@ -223,7 +250,9 @@ final class WebviewBuilder implements Builder {
           outline,
           transparent,
           parent,
-          moveParentWithChild);
+          moveParentWithChild,
+          assetHandlers,
+          dataDirectory);
     }
     if (os.contains("mac")) {
       return new CocoaWebView(
@@ -235,7 +264,9 @@ final class WebviewBuilder implements Builder {
           outline,
           transparent,
           parent,
-          moveParentWithChild);
+          moveParentWithChild,
+          assetHandlers,
+          dataDirectory);
     }
     if (os.contains("linux")) {
       return new GtkWebView(
@@ -247,7 +278,9 @@ final class WebviewBuilder implements Builder {
           outline,
           transparent,
           parent,
-          moveParentWithChild);
+          moveParentWithChild,
+          assetHandlers,
+          dataDirectory);
     }
     throw new UnsupportedOperationException(
         "Unsupported platform: " + System.getProperty("os.name"));

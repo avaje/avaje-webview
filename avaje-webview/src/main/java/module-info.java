@@ -26,5 +26,6 @@ module io.avaje.webview {
   requires transitive org.jspecify;
 
   exports io.avaje.webview;
+  exports io.avaje.webview.assets;
 
 }

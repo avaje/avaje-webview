@@ -3,12 +3,16 @@ package io.avaje.webview;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Comparator;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -17,6 +21,9 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
+
+import io.avaje.webview.assets.AssetHandler;
+import io.avaje.webview.assets.AssetResponse;
 
 @Timeout(value = 30, unit = TimeUnit.SECONDS)
 class WebviewIntegrationTest {
@@ -1156,5 +1163,76 @@ class WebviewIntegrationTest {
     // Blocking the iframe leaves the page itself alone.
     assertEquals(List.of("https://frame.invalid/"), checked);
     assertEquals(1, loads.get());
+  }
+
+  // -------------------------------------------------------------------------
+  // Assets
+  // -------------------------------------------------------------------------
+
+  @Test
+  void assetsServeModulesFetchAndStorage() throws Exception {
+    final var files =
+        Map.of(
+            "/index.html",
+            "<script type='module' src='/main.js'></script>",
+            "/main.js",
+            """
+            import { answer } from './answer.js';
+            localStorage.setItem('k', 'v');
+            const data = await (await fetch('/data.json')).json();
+            const missing = (await fetch('/missing.txt')).status;
+            window.__report__(location.origin, answer, data.n, localStorage.getItem('k'), missing,
+                window.isSecureContext);
+            """,
+            "/answer.js",
+            "export const answer = 42;",
+            "/data.json",
+            "{\"n\": 7}");
+    final var report = new AtomicReference<String>();
+    final var dataDir = Files.createTempDirectory("webview-data");
+    try (var w =
+        Webview.builder()
+            .assets(
+                "app",
+                request -> {
+                  final var body = files.get(request.path());
+                  return body == null
+                      ? null
+                      : AssetResponse.ok(
+                          body, AssetHandler.contentType(request.path()).split(";")[0]);
+                })
+            .dataDirectory(dataDir)
+            .navigate(Webview.assetUrl("app", "/index.html"))
+            .build()) {
+      w.bind(
+          "__report__",
+          args -> {
+            report.set(args);
+            w.close();
+            return "null";
+          });
+      w.run();
+    } finally {
+      deleteQuietly(dataDir);
+    }
+    final var origin = Webview.assetUrl("app", "/").replaceAll("/$", "");
+    assertEquals("[\"" + origin + "\",42,7,\"v\",404,true]", report.get().replace(" ", ""));
+  }
+
+  @Test
+  void assetSchemeIsChecked() {
+    final var builder = Webview.builder();
+    assertThrows(IllegalArgumentException.class, () -> builder.assets("https", _ -> null));
+    assertThrows(IllegalArgumentException.class, () -> builder.assets("App", _ -> null));
+    builder.assets("app", _ -> null);
+    assertThrows(IllegalArgumentException.class, () -> builder.assets("app", _ -> null));
+  }
+
+  /** Best effort: the web process can still hold files in {@code dir} for a moment. */
+  private static void deleteQuietly(Path dir) {
+    try (var paths = Files.walk(dir)) {
+      paths.sorted(Comparator.reverseOrder()).forEach(path -> path.toFile().delete());
+    } catch (final IOException ignored) {
+    }
   }
 }

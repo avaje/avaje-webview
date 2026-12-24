@@ -24,6 +24,8 @@ import module java.base;
 
 import module org.jspecify;
 
+import io.avaje.webview.assets.AssetHandler;
+
 /**
  * A native webview window.
  *
@@ -51,6 +53,21 @@ public interface Webview extends Closeable, Runnable {
    */
   static void openExternal(@NonNull URI uri) {
     WebviewUtil.openExternal(uri);
+  }
+
+  /**
+   * Returns the URL of {@code path} under a scheme registered with {@link Builder#assets(String,
+   * AssetHandler)}.
+   *
+   * <p>For scheme {@code app} and path {@code /index.html} that is {@code
+   * app://localhost/index.html}.
+   *
+   * @param scheme the scheme given to {@link Builder#assets(String, AssetHandler)}
+   * @param path the path, such as {@code "/index.html"}. a missing leading {@code /} is added
+   * @return the absolute URL
+   */
+  static String assetUrl(@NonNull String scheme, @NonNull String path) {
+    return WebviewUtil.assetOrigin(scheme) + (path.startsWith("/") ? path : "/" + path);
   }
 
   /**
@@ -654,6 +671,35 @@ public interface Webview extends Closeable, Runnable {
      * @return this builder
      */
     Builder showOnFirstLoad(boolean showOnFirstLoad);
+
+    /**
+     * Serves files to the page from {@code scheme}, with no local HTTP server, so a bundled
+     * frontend gets a real origin where ES modules, {@code fetch} and {@code localStorage} work as
+     * they do on the web. Call it once per scheme.
+     *
+     * @implNote Linux and macOS only for now. On Windows {@link #build()} throws {@link
+     *     UnsupportedOperationException} when a scheme has been registered.
+     * @param scheme a lowercase alphanumeric name (you can also have {@code -})
+     * @param handler answers the page's requests on the UI thread
+     * @return this builder
+     * @throws IllegalArgumentException if {@code scheme} isn't a usable name, or already has a
+     *     handler
+     * @see AssetHandler#classpath(String)
+     * @see AssetHandler#directory(Path)
+     */
+    Builder assets(@NonNull String scheme, @NonNull AssetHandler handler);
+
+    /**
+     * Keeps this app's browser data, such as {@code localStorage}, IndexedDB, cookies and the
+     * cache, apart from other apps that use this library.
+     *
+     * <p>Windows and Linux keep the data in this directory. macOS keeps it where WebKit decides,
+     * under {@code ~/Library/WebKit}, and uses the path only to tell stores apart.
+     *
+     * @param dataDirectory the directory, such as {@code ~/.local/share/my-app/webview}
+     * @return this builder
+     */
+    Builder dataDirectory(@NonNull Path dataDirectory);
 
     /**
      * Builds the Webview.

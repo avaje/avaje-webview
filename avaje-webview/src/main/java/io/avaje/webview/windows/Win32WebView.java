@@ -14,15 +14,20 @@ import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodType;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.function.BooleanSupplier;
+
+import org.jspecify.annotations.Nullable;
 
 import io.avaje.webview.Webview;
 import io.avaje.webview.WebviewBase;
 import io.avaje.webview.WindowSize;
+import io.avaje.webview.assets.AssetHandler;
 
 /**
  * Windows WebView2 implementation.
@@ -186,8 +191,18 @@ public final class Win32WebView extends WebviewBase {
       boolean outline,
       boolean transparent,
       MemorySegment parentWindow,
-      boolean moveParentWithChild) {
-    super(redirectConsole, borderless, outline, transparent, parentWindow, moveParentWithChild);
+      boolean moveParentWithChild,
+      Map<String, AssetHandler> assetHandlers,
+      @Nullable Path dataDirectory) {
+    super(
+        redirectConsole,
+        borderless,
+        outline,
+        transparent,
+        parentWindow,
+        moveParentWithChild,
+        assetHandlers,
+        dataDirectory);
     Win32.coInitialize();
     Win32.enablePerMonitorDpiAwareness();
     buildWndProcStubs();
@@ -912,11 +927,15 @@ public final class Win32WebView extends WebviewBase {
     debugMode = debug;
     combinedHandler = buildCombinedHandler();
     try {
-      var userData = System.getenv("APPDATA");
-      if (userData == null) {
-        userData = System.getProperty("user.home");
+      final String userData;
+      if (dataDirectory != null) {
+        Files.createDirectories(dataDirectory);
+        userData = dataDirectory.toString();
+      } else {
+        final var appData = System.getenv("APPDATA");
+        userData =
+            (appData == null ? System.getProperty("user.home") : appData) + "\\avaje-webview";
       }
-      userData += "\\avaje-webview";
       int hr;
       if (USE_LOADER_DLL) {
         try (var a = Arena.ofConfined()) {

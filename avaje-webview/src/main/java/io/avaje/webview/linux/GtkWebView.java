@@ -12,13 +12,17 @@ import java.lang.foreign.ValueLayout;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodType;
 import java.nio.file.Path;
+import java.util.Map;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicInteger;
 
+import org.jspecify.annotations.Nullable;
+
 import io.avaje.webview.Webview;
 import io.avaje.webview.WebviewBase;
 import io.avaje.webview.WindowSize;
+import io.avaje.webview.assets.AssetHandler;
 
 /**
  * Linux implementation using GTK4 + WebKitGTK 6.0 via FFM.
@@ -118,8 +122,18 @@ public final class GtkWebView extends WebviewBase {
       boolean outline,
       boolean transparent,
       MemorySegment parentWindow,
-      boolean moveParentWithChild) {
-    super(redirectConsole, borderless, outline, transparent, parentWindow, moveParentWithChild);
+      boolean moveParentWithChild,
+      Map<String, AssetHandler> assetHandlers,
+      @Nullable Path dataDirectory) {
+    super(
+        redirectConsole,
+        borderless,
+        outline,
+        transparent,
+        parentWindow,
+        moveParentWithChild,
+        assetHandlers,
+        dataDirectory);
     this.initialWidth = width;
     this.initialHeight = height;
     openWindows.incrementAndGet();
@@ -208,6 +222,7 @@ public final class GtkWebView extends WebviewBase {
       GLib.gSignalHandlersDisconnectByFunc(ucManager, msgStub);
       GLib.gSignalHandlersDisconnectByFunc(webView, loadChangedStub);
       GLib.gSignalHandlersDisconnectByFunc(webView, decidePolicyStub);
+      LinuxAssets.detach(webView);
       // Balances the g_object_ref_sink in initWindowAndWebView. gtk_window_set_child() doesn't
       // take ownership, it holds its own ref through the widget hierarchy, which gtk_window_destroy
       // releases. The ref from the sink is ours, and without this the WebKitWebView leaks.
@@ -810,7 +825,17 @@ public final class GtkWebView extends WebviewBase {
       Gtk4.gtkWidgetSetSensitive(parentWindow, false);
     }
 
-    webView = WebKit6.webkitWebViewNew();
+    if (!assetHandlers.isEmpty()) {
+      // Registered before the view exists, so its first navigation can already use them.
+      LinuxAssets.registerSchemes(assetHandlers.keySet());
+    }
+    webView =
+        dataDirectory == null
+            ? WebKit6.webkitWebViewNew()
+            : LinuxAssets.webViewWithDataDirectory(dataDirectory);
+    if (!assetHandlers.isEmpty()) {
+      LinuxAssets.attach(webView, this::serveAsset);
+    }
     // webkit_web_view_new() hands back a floating reference. Sinking it clears the floating flag
     // and leaves a normal +1 ref owned by us.
     GLib.gObjectRefSink(webView);
