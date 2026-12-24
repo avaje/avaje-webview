@@ -27,12 +27,6 @@ import io.avaje.webview.assets.AssetResponse;
 /** A {@code WKURLSchemeHandler} for asset schemes, and the per-app {@code WKWebsiteDataStore}. */
 final class MacAssets {
 
-  /** Answers one asset request. */
-  @FunctionalInterface
-  interface Server {
-    AssetResponse serve(String scheme, String method, String url);
-  }
-
   private static final System.Logger log = System.getLogger("io.avaje.webview");
 
   private static final Linker LINKER = Linker.nativeLinker();
@@ -55,9 +49,9 @@ final class MacAssets {
   private static final FunctionDescriptor TASK_METHOD_DESC =
       FunctionDescriptor.ofVoid(ADDRESS, ADDRESS, ADDRESS, ADDRESS);
 
-  private final Server server;
+  private final BiFunction<String, String, AssetResponse> server;
 
-  private MacAssets(Server server) {
+  private MacAssets(BiFunction<String, String, AssetResponse> server) {
     this.server = server;
   }
 
@@ -68,10 +62,14 @@ final class MacAssets {
    * @param callbackArena the window's arena, which keeps the method stubs alive
    * @param config the {@code WKWebViewConfiguration*} the web view will be made from
    * @param schemes the schemes to handle
-   * @param server answers the requests
+   * @param server answers a request from its HTTP method and URL
    */
   static void install(
-      Arena a, Arena callbackArena, MemorySegment config, Set<String> schemes, Server server) {
+      Arena a,
+      Arena callbackArena,
+      MemorySegment config,
+      Set<String> schemes,
+      BiFunction<String, String, AssetResponse> server) {
     final var handler = new MacAssets(server).createHandler(a, callbackArena);
     for (final var scheme : schemes) {
       send2(config, sel(a, "setURLSchemeHandler:forURLScheme:"), handler, nsString(a, scheme));
@@ -147,12 +145,9 @@ final class MacAssets {
     try (var a = Arena.ofConfined()) {
       final var request = send0(task, sel(a, "request"));
       final var url = send0(request, sel(a, "URL"));
-      final var scheme = fromNSString(a, send0(url, sel(a, "scheme")));
-      final var method = fromNSString(a, send0(request, sel(a, "HTTPMethod")));
       final var response =
-          server.serve(
-              scheme,
-              method.isEmpty() ? "GET" : method,
+          server.apply(
+              fromNSString(a, send0(request, sel(a, "HTTPMethod"))),
               fromNSString(a, send0(url, sel(a, "absoluteString"))));
       respond(a, task, url, response);
     } catch (final Throwable t) {
@@ -193,8 +188,7 @@ final class MacAssets {
     sendVoid0(httpResponse, sel(a, "release"));
 
     if (body.length > 0) {
-      final var bytes = a.allocate(body.length);
-      MemorySegment.copy(body, 0, bytes, JAVA_BYTE, 0, body.length);
+      final var bytes = a.allocateFrom(JAVA_BYTE, body);
       final var data =
           (MemorySegment)
               MSG_SEND_DATA_WITH_BYTES.invokeExact(

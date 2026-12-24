@@ -164,9 +164,6 @@ public final class Win32WebView extends WebviewBase {
   private int savedStyle;
   private final int[] savedRect = new int[4];
 
-  @SuppressWarnings("unused")
-  private int currentDpi = Win32.DEFAULT_DPI;
-
   /**
    * Cross-thread dispatch queue. Anything added here is drained on the UI thread by {@code
    * msgWndProc} on the next {@link Win32#WM_APP}, unless a nested pump is running.
@@ -356,7 +353,6 @@ public final class Win32WebView extends WebviewBase {
   protected void setSizeImpl(int width, int height) {
     try {
       final var frame = Win32.frameSize(hwnd, width, height);
-      currentDpi = (int) Win32.GetDpiForWindow.invokeExact(hwnd);
       final var _ =
           (int)
               Win32.SetWindowPos.invokeExact(
@@ -803,7 +799,6 @@ public final class Win32WebView extends WebviewBase {
         } catch (final Throwable t) {
           throw new RuntimeException(t);
         }
-        currentDpi = (int) (wParam >>> 16);
         return 0;
       }
     }
@@ -1285,8 +1280,7 @@ public final class Win32WebView extends WebviewBase {
   private static long navigationId(MemorySegment args, int idx) {
     try (var a = Arena.ofConfined()) {
       final var pId = a.allocate(JAVA_LONG);
-      final var getId = Win32.resolve(args, idx, FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS));
-      final var _ = (int) getId.invokeExact(args, pId);
+      final var _ = Win32.callWithPointer(args, idx, pId);
       return pId.get(JAVA_LONG, 0);
     } catch (final Throwable t) {
       throw new RuntimeException(t);
@@ -1333,7 +1327,7 @@ public final class Win32WebView extends WebviewBase {
       throw new RuntimeException(e);
     }
     for (final var scheme : assetHandlers.keySet()) {
-      webView2.addWebResourceRequestedFilter(WinAssets.filter(scheme));
+      webView2.addWebResourceRequestedFilter(scheme + "://*");
     }
   }
 
@@ -1360,15 +1354,7 @@ public final class Win32WebView extends WebviewBase {
 
   /** Reads {@code get_Uri}, vtable index 3 on both navigation event argument interfaces. */
   private static String argsUri(MemorySegment args) throws Throwable {
-    try (var a = Arena.ofConfined()) {
-      final var pUri = a.allocate(ADDRESS);
-      final var getUri =
-          Linker.nativeLinker()
-              .downcallHandle(
-                  Win32.vtableFn(args, 3), FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS));
-      final var hr = (int) getUri.invokeExact(args, pUri);
-      return Win32.takeComString(hr, pUri.get(ADDRESS, 0));
-    }
+    return Win32.comString(args, 3);
   }
 
   /** Opens {@code uri} with its registered application through {@code ShellExecuteW}. */

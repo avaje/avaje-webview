@@ -11,20 +11,22 @@ final class AssetHandlers {
 
   private static final String INDEX = "index.html";
 
+  private static final String OCTET_STREAM = "application/octet-stream";
+
   private static final Map<String, String> TYPES =
       Map.ofEntries(
-          entry("html", "text/html"),
-          entry("htm", "text/html"),
-          entry("css", "text/css"),
-          entry("js", "text/javascript"),
-          entry("mjs", "text/javascript"),
-          entry("json", "application/json"),
-          entry("map", "application/json"),
-          entry("webmanifest", "application/manifest+json"),
-          entry("txt", "text/plain"),
-          entry("csv", "text/csv"),
-          entry("xml", "application/xml"),
-          entry("svg", "image/svg+xml"),
+          entry("html", "text/html; charset=utf-8"),
+          entry("htm", "text/html; charset=utf-8"),
+          entry("css", "text/css; charset=utf-8"),
+          entry("js", "text/javascript; charset=utf-8"),
+          entry("mjs", "text/javascript; charset=utf-8"),
+          entry("json", "application/json; charset=utf-8"),
+          entry("map", "application/json; charset=utf-8"),
+          entry("webmanifest", "application/manifest+json; charset=utf-8"),
+          entry("txt", "text/plain; charset=utf-8"),
+          entry("csv", "text/csv; charset=utf-8"),
+          entry("xml", "application/xml; charset=utf-8"),
+          entry("svg", "image/svg+xml; charset=utf-8"),
           entry("png", "image/png"),
           entry("jpg", "image/jpeg"),
           entry("jpeg", "image/jpeg"),
@@ -50,20 +52,9 @@ final class AssetHandlers {
   static String contentType(String fileName) {
     final var dot = fileName.lastIndexOf('.');
     if (dot < 0 || dot < fileName.lastIndexOf('/')) {
-      return "application/octet-stream";
+      return OCTET_STREAM;
     }
-    final var type = TYPES.get(fileName.substring(dot + 1).toLowerCase(Locale.ROOT));
-    if (type == null) {
-      return "application/octet-stream";
-    }
-    if (type.startsWith("text/")
-        || "application/json".equals(type)
-        || "application/manifest+json".equals(type)
-        || "application/xml".equals(type)
-        || "image/svg+xml".equals(type)) {
-      return type + "; charset=utf-8";
-    }
-    return type;
+    return TYPES.getOrDefault(fileName.substring(dot + 1).toLowerCase(Locale.ROOT), OCTET_STREAM);
   }
 
   /**
@@ -73,7 +64,7 @@ final class AssetHandlers {
    */
   static @Nullable String relativePath(String requestPath) {
     var path = requestPath;
-    if (path.isEmpty() || path.endsWith("/")) {
+    if (path.endsWith("/")) {
       path += INDEX;
     }
     while (path.startsWith("/")) {

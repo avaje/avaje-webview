@@ -170,7 +170,7 @@ public abstract sealed class WebviewBase implements Webview
     this.parentWindow = parentWindow != null ? parentWindow : MemorySegment.NULL;
     this.moveParentWithChild = moveParentWithChild;
     this.assetHandlers = Map.copyOf(assetHandlers);
-    this.dataDirectory = dataDirectory == null ? null : dataDirectory.toAbsolutePath();
+    this.dataDirectory = dataDirectory == null ? null : dataDirectory.toAbsolutePath().normalize();
   }
 
   // JS bridge state. userScripts and bindScriptIdx are only ever touched on the main thread.
@@ -680,18 +680,13 @@ public abstract sealed class WebviewBase implements Webview
   }
 
   /**
-   * Runs the asset handler registered for {@code scheme} on one request from the page. Never
+   * Runs the asset handler registered for the URL's scheme on one request from the page. Never
    * throws: a missing handler or asset gives {@code 404} and a failing handler {@code 500}.
    *
-   * @param scheme the registered scheme the request came in on
-   * @param method the HTTP method, or {@code null} for {@code GET}
+   * @param method the HTTP method, or {@code null} or empty for {@code GET}
    * @param url the URL the page asked for
    */
-  protected final AssetResponse serveAsset(String scheme, @Nullable String method, String url) {
-    final var handler = assetHandlers.get(scheme);
-    if (handler == null) {
-      return AssetResponse.notFound();
-    }
+  protected final AssetResponse serveAsset(@Nullable String method, String url) {
     final URI uri;
     try {
       uri = new URI(url);
@@ -699,8 +694,15 @@ public abstract sealed class WebviewBase implements Webview
       log.log(DEBUG, "Bad asset URL {0}", url);
       return AssetResponse.status(400);
     }
+    final var scheme = uri.getScheme();
+    final var handler = scheme == null ? null : assetHandlers.get(scheme);
+    if (handler == null) {
+      return AssetResponse.notFound();
+    }
     try {
-      final var response = handler.handle(new AssetRequest(method == null ? "GET" : method, uri));
+      final var request =
+          new AssetRequest(method == null || method.isEmpty() ? "GET" : method, uri);
+      final var response = handler.handle(request);
       return response == null ? AssetResponse.notFound() : response;
     } catch (final Throwable t) {
       log.log(ERROR, "Asset handler failed for " + url, t);

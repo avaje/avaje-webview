@@ -15,7 +15,6 @@ final class ComWebView2Settings {
   private static final String IID_SETTINGS2 = "EE9A0F68-F46C-4E32-AC23-EF8CAC224D2A";
 
   private static final int VT_QUERY_INTERFACE = 0;
-  private static final int VT_RELEASE = 2;
 
   /** {@code ICoreWebView2Settings2::put_UserAgent}, after the 21 slots it inherits. */
   private static final int VT_PUT_USER_AGENT = 22;
@@ -79,7 +78,7 @@ final class ComWebView2Settings {
               ptr, VT_QUERY_INTERFACE, FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, ADDRESS));
       final var found =
           (int) queryInterface.invokeExact(ptr, Win32.guid(a, IID_SETTINGS2), pSettings2);
-      check(found, "QueryInterface(ICoreWebView2Settings2)");
+      Win32.check(found, "QueryInterface(ICoreWebView2Settings2)");
 
       final var settings2 = pSettings2.get(ADDRESS, 0);
       try {
@@ -88,9 +87,9 @@ final class ComWebView2Settings {
                 settings2, VT_PUT_USER_AGENT, FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS));
         final var hr =
             (int) put.invokeExact(settings2, a.allocateFrom(userAgent, StandardCharsets.UTF_16LE));
-        check(hr, "put_UserAgent");
+        Win32.check(hr, "put_UserAgent");
       } finally {
-        release(settings2);
+        Win32.release(settings2);
       }
     } catch (final IllegalStateException e) {
       throw e;
@@ -101,22 +100,6 @@ final class ComWebView2Settings {
 
   /** Drops the reference {@code get_Settings} handed out. */
   void release() {
-    try {
-      release(ptr);
-    } catch (final Throwable t) {
-      throw new RuntimeException(t);
-    }
-  }
-
-  private static void release(MemorySegment comObject) throws Throwable {
-    final var release =
-        Win32.resolve(comObject, VT_RELEASE, FunctionDescriptor.of(JAVA_INT, ADDRESS));
-    final var _ = (int) release.invokeExact(comObject);
-  }
-
-  private static void check(int hr, String call) {
-    if (hr != 0) {
-      throw new IllegalStateException(call + " failed: 0x" + Integer.toHexString(hr));
-    }
+    Win32.release(ptr);
   }
 }

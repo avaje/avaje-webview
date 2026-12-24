@@ -73,7 +73,7 @@ final class WebviewUtil {
     }
   }
 
-  static String checkAssetScheme(String scheme) {
+  static void checkAssetScheme(String scheme) {
     if (!SCHEME.matcher(scheme).matches() || scheme.endsWith("-")) {
       throw new IllegalArgumentException(
           "Asset scheme must be lowercase letters, digits and '-', starting with a letter: "
@@ -82,7 +82,6 @@ final class WebviewUtil {
     if (RESERVED_SCHEMES.contains(scheme)) {
       throw new IllegalArgumentException("Asset scheme is already used by the browser: " + scheme);
     }
-    return scheme;
   }
 
   static String getExceptionStack(@NonNull Throwable e) {

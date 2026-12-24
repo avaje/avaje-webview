@@ -834,6 +834,18 @@
         }
       },
       {
+        "returnType": "void*",
+        "parameterTypes": [
+          "void*",
+          "jlong"
+        ],
+        "options": {
+          "critical": {
+            "allowHeapAccess": true
+          }
+        }
+      },
+      {
         "returnType": "void",
         "parameterTypes": [
           "void*",

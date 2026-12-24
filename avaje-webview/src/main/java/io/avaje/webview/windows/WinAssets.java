@@ -11,25 +11,17 @@ import io.avaje.webview.assets.AssetResponse;
 
 final class WinAssets {
 
-  @FunctionalInterface
-  interface Server {
-    AssetResponse serve(String scheme, String method, String url);
-  }
-
   private static final System.Logger log = System.getLogger("io.avaje.webview");
-
-  private static final FunctionDescriptor POINTER_ARG_DESC =
-      FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS);
 
   private final MemorySegment environment;
   private final MethodHandle createResponse;
-  private final Server server;
+  private final BiFunction<String, String, AssetResponse> server;
 
   /**
    * @param environment the {@code ICoreWebView2Environment*}, which must outlive this object
-   * @param server answers the requests
+   * @param server answers a request from its HTTP method and URL
    */
-  WinAssets(MemorySegment environment, Server server) {
+  WinAssets(MemorySegment environment, BiFunction<String, String, AssetResponse> server) {
     this.environment = environment;
     this.server = server;
     // vtable[4] is ICoreWebView2Environment::CreateWebResourceResponse
@@ -38,11 +30,6 @@ final class WinAssets {
             environment,
             4,
             FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, JAVA_INT, ADDRESS, ADDRESS, ADDRESS));
-  }
-
-  /** The {@code AddWebResourceRequestedFilter} pattern matching every URL of {@code scheme}. */
-  static String filter(String scheme) {
-    return scheme + "://*";
   }
 
   /**
@@ -54,27 +41,18 @@ final class WinAssets {
     try (var a = Arena.ofConfined()) {
       // ICoreWebView2WebResourceRequestedEventArgs: vtable[3] get_Request, vtable[5] put_Response
       final var pRequest = a.allocate(ADDRESS);
-      check(
-          "get_Request",
-          (int) Win32.resolve(args, 3, POINTER_ARG_DESC).invokeExact(args, pRequest));
+      Win32.check(Win32.callWithPointer(args, 3, pRequest), "get_Request");
       final var request = pRequest.get(ADDRESS, 0);
       final String url;
       final String method;
       try {
         // ICoreWebView2WebResourceRequest: vtable[3] get_Uri, vtable[5] get_Method
-        url = getString(a, request, 3);
-        method = getString(a, request, 5);
+        url = Win32.comString(request, 3);
+        method = Win32.comString(request, 5);
       } finally {
         Win32.release(request);
       }
-      final var schemeEnd = url.indexOf(':');
-      if (schemeEnd < 0) {
-        return 0;
-      }
-      respond(
-          a,
-          args,
-          server.serve(url.substring(0, schemeEnd), method.isEmpty() ? "GET" : method, url));
+      respond(a, args, server.apply(method, url));
     } catch (final Throwable t) {
       log.log(ERROR, "Asset request failed", t);
     }
@@ -104,19 +82,18 @@ final class WinAssets {
         }
       }
       final var pResponse = a.allocate(ADDRESS);
-      check(
-          "CreateWebResourceResponse",
+      Win32.check(
           (int)
               createResponse.invokeExact(
                   environment,
                   stream,
                   response.status(),
-                  a.allocateFrom(response.reasonPhrase(), StandardCharsets.UTF_16LE),
+                  a.allocateFrom(reasonPhrase(response.status()), StandardCharsets.UTF_16LE),
                   a.allocateFrom(headers.toString(), StandardCharsets.UTF_16LE),
-                  pResponse));
+                  pResponse),
+          "CreateWebResourceResponse");
       nativeResponse = pResponse.get(ADDRESS, 0);
-      final var putResponse = Win32.resolve(args, 5, POINTER_ARG_DESC);
-      check("put_Response", (int) putResponse.invokeExact(args, nativeResponse));
+      Win32.check(Win32.callWithPointer(args, 5, nativeResponse), "put_Response");
     } finally {
       // The event args and the response hold references of their own.
       Win32.release(nativeResponse);
@@ -124,15 +101,21 @@ final class WinAssets {
     }
   }
 
-  private static String getString(Arena a, MemorySegment comObj, int idx) throws Throwable {
-    final var pStr = a.allocate(ADDRESS);
-    final var hr = (int) Win32.resolve(comObj, idx, POINTER_ARG_DESC).invokeExact(comObj, pStr);
-    return Win32.takeComString(hr, pStr.get(ADDRESS, 0));
-  }
-
-  private static void check(String call, int hr) {
-    if (hr != 0) {
-      throw new IllegalStateException(call + " failed: 0x" + Integer.toHexString(hr));
-    }
+  /** The standard reason phrase for {@code status}, which WebView2 needs spelled out. */
+  private static String reasonPhrase(int status) {
+    return switch (status) {
+      case 200 -> "OK";
+      case 204 -> "No Content";
+      case 206 -> "Partial Content";
+      case 301 -> "Moved Permanently";
+      case 302 -> "Found";
+      case 304 -> "Not Modified";
+      case 400 -> "Bad Request";
+      case 403 -> "Forbidden";
+      case 404 -> "Not Found";
+      case 405 -> "Method Not Allowed";
+      case 500 -> "Internal Server Error";
+      default -> "Status " + status;
+    };
   }
 }

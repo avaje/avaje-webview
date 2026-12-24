@@ -2,7 +2,6 @@ package io.avaje.webview.linux;
 
 import static java.lang.System.Logger.Level.ERROR;
 import static java.lang.foreign.ValueLayout.ADDRESS;
-import static java.lang.foreign.ValueLayout.JAVA_BYTE;
 import static java.lang.foreign.ValueLayout.JAVA_INT;
 import static java.lang.foreign.ValueLayout.JAVA_LONG;
 
@@ -12,11 +11,6 @@ import io.avaje.webview.assets.AssetResponse;
 
 /** Custom URI schemes and per-app network sessions for WebKitGTK 6.0. */
 final class LinuxAssets {
-
-  @FunctionalInterface
-  interface Server {
-    AssetResponse serve(String scheme, String method, String url);
-  }
 
   private static final System.Logger log = System.getLogger("io.avaje.webview");
 
@@ -83,10 +77,6 @@ final class LinuxAssets {
   private static final MethodHandle REQUEST_GET_URI =
       downcall("webkit_uri_scheme_request_get_uri", FunctionDescriptor.of(ADDRESS, ADDRESS));
 
-  /** {@code webkit_uri_scheme_request_get_scheme(request) -> const gchar*} */
-  private static final MethodHandle REQUEST_GET_SCHEME =
-      downcall("webkit_uri_scheme_request_get_scheme", FunctionDescriptor.of(ADDRESS, ADDRESS));
-
   /** {@code webkit_uri_scheme_request_get_http_method(request) -> const gchar*} */
   private static final MethodHandle REQUEST_GET_HTTP_METHOD =
       downcall(
@@ -138,7 +128,10 @@ final class LinuxAssets {
 
   /** {@code g_bytes_new(gconstpointer data, gsize size) -> GBytes*}, which copies the data. */
   private static final MethodHandle G_BYTES_NEW =
-      downcall("g_bytes_new", FunctionDescriptor.of(ADDRESS, ADDRESS, JAVA_LONG));
+      LINKER.downcallHandle(
+          find("g_bytes_new"),
+          FunctionDescriptor.of(ADDRESS, ADDRESS, JAVA_LONG),
+          Linker.Option.critical(true));
 
   /** {@code g_bytes_unref(GBytes*)} */
   private static final MethodHandle G_BYTES_UNREF =
@@ -162,7 +155,8 @@ final class LinuxAssets {
   private static final Map<Path, MemorySegment> sessions = new HashMap<>();
 
   /** The server for each live {@code WebKitWebView*}, by address. */
-  private static final Map<Long, Server> servers = new ConcurrentHashMap<>();
+  private static final Map<Long, BiFunction<String, String, AssetResponse>> servers =
+      new ConcurrentHashMap<>();
 
   static {
     try {
@@ -246,7 +240,7 @@ final class LinuxAssets {
   }
 
   /** Sends requests from {@code webView} to {@code server} until {@link #detach}. */
-  static void attach(MemorySegment webView, Server server) {
+  static void attach(MemorySegment webView, BiFunction<String, String, AssetResponse> server) {
     servers.put(webView.address(), server);
   }
 
@@ -260,13 +254,9 @@ final class LinuxAssets {
     try {
       final var webView = (MemorySegment) REQUEST_GET_WEB_VIEW.invokeExact(request);
       final var server = servers.get(webView.address());
-      final var scheme = string((MemorySegment) REQUEST_GET_SCHEME.invokeExact(request));
       final var url = string((MemorySegment) REQUEST_GET_URI.invokeExact(request));
       final var method = string((MemorySegment) REQUEST_GET_HTTP_METHOD.invokeExact(request));
-      final var response =
-          server == null
-              ? AssetResponse.notFound()
-              : server.serve(scheme, method.isEmpty() ? "GET" : method, url);
+      final var response = server == null ? AssetResponse.notFound() : server.apply(method, url);
       finish(request, response);
     } catch (final Throwable t) {
       log.log(ERROR, "Asset request failed", t);
@@ -276,9 +266,8 @@ final class LinuxAssets {
   private static void finish(MemorySegment request, AssetResponse response) throws Throwable {
     try (var a = Arena.ofConfined()) {
       final var body = response.body();
-      final var data = a.allocate(Math.max(1, body.length));
-      MemorySegment.copy(body, 0, data, JAVA_BYTE, 0, body.length);
-      final var bytes = (MemorySegment) G_BYTES_NEW.invokeExact(data, (long) body.length);
+      final var bytes =
+          (MemorySegment) G_BYTES_NEW.invokeExact(MemorySegment.ofArray(body), (long) body.length);
       final var stream = (MemorySegment) G_MEMORY_INPUT_STREAM_NEW_FROM_BYTES.invokeExact(bytes);
       G_BYTES_UNREF.invokeExact(bytes);
 

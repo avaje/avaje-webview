@@ -560,6 +560,14 @@ final class Win32 {
       downcall(
           SHLWAPI, "SHCreateMemStream", FunctionDescriptor.of(ADDRESS, ADDRESS, JAVA_INT));
 
+  /** {@code HRESULT (*)(this)}, called through a function pointer as the first argument. */
+  private static final MethodHandle COM_CALL =
+      LINKER.downcallHandle(FunctionDescriptor.of(JAVA_INT, ADDRESS));
+
+  /** {@code HRESULT (*)(this, void*)}, called through a function pointer as the first argument. */
+  private static final MethodHandle COM_CALL_PTR =
+      LINKER.downcallHandle(FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS));
+
   private static MethodHandle downcall(SymbolLookup lib, String sym, FunctionDescriptor desc) {
     return LINKER.downcallHandle(
         lib.find(sym).orElseThrow(() -> new UnsatisfiedLinkError("Symbol not found: " + sym)),
@@ -1034,10 +1042,45 @@ final class Win32 {
       return;
     }
     try {
-      final var release = resolve(comObj, 2, FunctionDescriptor.of(JAVA_INT, ADDRESS));
-      final var _ = (int) release.invokeExact(comObj);
+      final var _ = (int) COM_CALL.invokeExact(vtableFn(comObj, 2), comObj);
     } catch (final Throwable t) {
       /* best effort */
+    }
+  }
+
+  /**
+   * Calls the method at vtable index {@code idx} of {@code comObj} that takes one pointer, such as
+   * a property getter's out parameter.
+   *
+   * @return the {@code HRESULT}
+   */
+  static int callWithPointer(MemorySegment comObj, int idx, MemorySegment arg) throws Throwable {
+    return (int) COM_CALL_PTR.invokeExact(vtableFn(comObj, idx), comObj, arg);
+  }
+
+  /**
+   * Reads the {@code LPWSTR} property whose getter is at vtable index {@code idx} of {@code
+   * comObj}, freeing the native string.
+   *
+   * @return the string, or {@code ""} if the getter failed or gave {@code NULL}
+   */
+  static String comString(MemorySegment comObj, int idx) throws Throwable {
+    try (var a = Arena.ofConfined()) {
+      final var out = a.allocate(ADDRESS);
+      return takeComString(callWithPointer(comObj, idx, out), out.get(ADDRESS, 0));
+    }
+  }
+
+  /**
+   * Throws if a COM call failed.
+   *
+   * @param hr the {@code HRESULT}
+   * @param call the call's name, for the message
+   * @throws IllegalStateException if {@code hr} is non-zero
+   */
+  static void check(int hr, String call) {
+    if (hr != 0) {
+      throw new IllegalStateException(call + " failed: 0x" + Integer.toHexString(hr));
     }
   }
 

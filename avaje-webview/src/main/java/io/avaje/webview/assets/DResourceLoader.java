@@ -14,23 +14,18 @@ final class DResourceLoader implements ClassResourceLoader {
 
   @Override
   public @Nullable URL loadResource(String resourcePath) {
-    // cp resources always have to have a leading `/`
-    final var path = Objects.requireNonNull(resourcePath).transform(this::prependSlash);
-    final var url = clazz.getResource(path);
+    final var name = resourcePath.startsWith("/") ? resourcePath.substring(1) : resourcePath;
+    // Class.getResource needs a leading `/` to search from the root rather than the package
+    final var url = clazz.getResource("/" + name);
     if (url != null) {
       return url;
     }
     // search the module path for top level resource
-    final var name = path.substring(1);
     final var system = ClassLoader.getSystemResource(name);
     if (system != null) {
       return system;
     }
     final var context = Thread.currentThread().getContextClassLoader();
     return context == null ? null : context.getResource(name);
-  }
-
-  private String prependSlash(String s) {
-    return !s.isEmpty() && s.charAt(0) == '/' ? s : "/" + s;
   }
 }

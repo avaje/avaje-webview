@@ -231,10 +231,7 @@ final class ComWebView2 {
     } catch (final Throwable t) {
       throw new RuntimeException(t);
     }
-    if (hr != 0) {
-      throw new IllegalStateException(
-          "add_WebResourceRequested failed: 0x" + Integer.toHexString(hr));
-    }
+    Win32.check(hr, "add_WebResourceRequested");
   }
 
   /**
@@ -255,10 +252,7 @@ final class ComWebView2 {
     } catch (final Throwable t) {
       throw new RuntimeException(t);
     }
-    if (hr != 0) {
-      throw new IllegalStateException(
-          "AddWebResourceRequestedFilter failed: 0x" + Integer.toHexString(hr));
-    }
+    Win32.check(hr, "AddWebResourceRequestedFilter");
   }
 
   /** Calls {@code ICoreWebView2::remove_NavigationCompleted} with the given token. */

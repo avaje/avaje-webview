@@ -30,9 +30,9 @@ class AssetHandlersTest {
   }
 
   @Test
-  void requestPathIsTheSameForEveryOriginForm() {
+  void requestPath() {
     assertEquals("/x/y.js", get("app://localhost/x/y.js").path());
-    assertEquals("/x/y.js", get("http://app.localhost/x/y.js?v=1").path());
+    assertEquals("/x/y.js", get("app://localhost/x/y.js?v=1").path());
     assertEquals("/", get("app://localhost").path());
     assertEquals("/a b", get("app://localhost/a%20b").path());
   }

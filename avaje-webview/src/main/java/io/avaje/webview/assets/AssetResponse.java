@@ -75,22 +75,4 @@ public record AssetResponse(
     copy.put(name, value);
     return new AssetResponse(status, contentType, body, copy);
   }
-
-  /** The standard reason phrase for {@link #status()} */
-  public String reasonPhrase() {
-    return switch (status) {
-      case 200 -> "OK";
-      case 204 -> "No Content";
-      case 206 -> "Partial Content";
-      case 301 -> "Moved Permanently";
-      case 302 -> "Found";
-      case 304 -> "Not Modified";
-      case 400 -> "Bad Request";
-      case 403 -> "Forbidden";
-      case 404 -> "Not Found";
-      case 405 -> "Method Not Allowed";
-      case 500 -> "Internal Server Error";
-      default -> "Status " + status;
-    };
-  }
 }
