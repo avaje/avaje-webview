@@ -97,7 +97,7 @@
           "void*",
           "void*",
           "void*",
-          ["jdouble", "jdouble", "jdouble", "jdouble"]
+          "struct(jdouble,jdouble,jdouble,jdouble)"
         ]
       },
       {
@@ -247,7 +247,7 @@
         ]
       },
       {
-        "returnType": ["jdouble", "jdouble", "jdouble", "jdouble"],
+        "returnType": "struct(jdouble,jdouble,jdouble,jdouble)",
         "parameterTypes": [
           "void*",
           "void*"
@@ -807,6 +807,13 @@
           "void*",
           "void*",
           "void*",
+          "jint"
+        ]
+      },
+      {
+        "returnType": "void*",
+        "parameterTypes": [
+          "jint",
           "jint"
         ]
       }
