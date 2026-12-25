@@ -212,6 +212,42 @@ Iframes are checked too. Navigations started in Java with `navigate` or `setHTML
 ```java
 webview.onNewWindow(url -> System.out.println("page wanted a window for " + url));
 ```
+
+### Serving App Assets
+
+`html(...)` leaves the page on `about:blank`, where ES modules, `fetch` and `localStorage` don't behave as they do on a real site. `assets` serves your bundled frontend from its own origin instead, with no local HTTP server or open port:
+
+```java
+Webview.builder()
+    .assets("app", AssetHandler.classpath("/web")) // or AssetHandler.directory(Path.of("dist"))
+    .navigate("app://localhost/index.html")
+    .build()
+    .run();
+```
+
+A handler is any function from `AssetRequest` to `AssetResponse`, so it can also answer from code:
+
+```java
+final var files = AssetHandler.classpath("/web");
+builder.assets("app", request -> request.path().equals("/api/time")
+    ? AssetResponse.ok(LocalTime.now().toString(), "text/plain")
+    : files.handle(request));
+```
+
+Handlers run on the UI thread, so keep them quick. Pages are served from `<scheme>://localhost` on every platform, so the scheme `app` gives URLs like `app://localhost/index.html`.
+
+### Separate Browser Data
+
+By default every app built on this library shares one store for `localStorage`, IndexedDB, cookies and the cache. Give yours its own:
+
+```java
+builder.dataDirectory(Path.of(System.getProperty("user.home"), ".my-app", "webview"));
+```
+
+Windows and Linux keep the data in that directory. macOS 14 and later keep a separate store that WebKit places under `~/Library/WebKit`, named after the directory; older macOS versions fall back to the shared store.
+
+> **Note:** On Windows, WebView2 won't open a data directory that another running window uses with a different set of asset schemes. Webviews that register different schemes need their own data directories. Without `dataDirectory`, the default one already gets a suffix per set of schemes.
+
 ## Java-JavaScript Bridge
 
 ### Executing JavaScript from Java

@@ -1,0 +1,14 @@
+body {
+  font-family: system-ui, sans-serif;
+  padding: 24px;
+}
+
+dt {
+  font-weight: bold;
+  margin-top: 12px;
+}
+
+dd {
+  font-family: monospace;
+  margin: 4px 0 0;
+}

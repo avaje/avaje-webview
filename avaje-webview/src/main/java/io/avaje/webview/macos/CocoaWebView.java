@@ -37,15 +37,19 @@ import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodType;
 import java.nio.file.Path;
 import java.util.Arrays;
+import java.util.Map;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
+import org.jspecify.annotations.Nullable;
+
 import io.avaje.webview.Webview;
 import io.avaje.webview.WebviewBase;
 import io.avaje.webview.WindowSize;
+import io.avaje.webview.assets.AssetHandler;
 
 /**
  * macOS Cocoa + WKWebView, driven through the Objective-C runtime with Panama.
@@ -198,8 +202,18 @@ public final class CocoaWebView extends WebviewBase {
       boolean outline,
       boolean transparent,
       MemorySegment parentWindow,
-      boolean moveParentWithChild) {
-    super(redirectConsole, borderless, outline, transparent, parentWindow, moveParentWithChild);
+      boolean moveParentWithChild,
+      Map<String, AssetHandler> assetHandlers,
+      @Nullable Path dataDirectory) {
+    super(
+        redirectConsole,
+        borderless,
+        outline,
+        transparent,
+        parentWindow,
+        moveParentWithChild,
+        assetHandlers,
+        dataDirectory);
     openWindows.incrementAndGet();
     buildDrainStub();
 
@@ -862,6 +876,9 @@ public final class CocoaWebView extends WebviewBase {
       return;
     }
     closed = true;
+    if (!assetHandlers.isEmpty()) {
+      MacAssets.detach(wkWebView);
+    }
     if (parentWindow.address() != 0) {
       MacOSHelper.removeChildWindow(parentWindow, nsWindow);
       MacOSHelper.removeClickGuard(parentClickGuard);
@@ -1002,6 +1019,13 @@ public final class CocoaWebView extends WebviewBase {
       final var WKConfig = ObjC.getClass(a, "WKWebViewConfiguration");
       final var config = send0(send0(WKConfig, sel(a, "alloc")), sel(a, "init"));
 
+      if (!assetHandlers.isEmpty()) {
+        MacAssets.install(a, config, assetHandlers.keySet());
+      }
+      if (dataDirectory != null) {
+        MacAssets.useDataStore(a, config, dataDirectory);
+      }
+
       ucController = send0(config, sel(a, "userContentController"));
 
       // Synthetic WKScriptMessageHandler, so JS can call postMessage().
@@ -1048,6 +1072,9 @@ public final class CocoaWebView extends WebviewBase {
                   (double) width,
                   (double) height,
                   config);
+      if (!assetHandlers.isEmpty()) {
+        MacAssets.attach(wkWebView, this::serveAsset);
+      }
 
       if (debug) {
         // WKWebView.inspectable landed in macOS 13.3, and objc_msgSend on a selector the class

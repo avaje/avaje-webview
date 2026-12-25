@@ -10,6 +10,9 @@ import module java.base;
 
 import module org.jspecify;
 
+import io.avaje.webview.assets.AssetHandler;
+import io.avaje.webview.assets.AssetRequest;
+import io.avaje.webview.assets.AssetResponse;
 import io.avaje.webview.linux.GtkWebView;
 import io.avaje.webview.macos.CocoaWebView;
 import io.avaje.webview.windows.Win32WebView;
@@ -143,19 +146,31 @@ public abstract sealed class WebviewBase implements Webview
   protected final MemorySegment parentWindow;
   protected final boolean moveParentWithChild;
 
+  /** Asset handlers by scheme, from {@link Builder#assets}. */
+  protected final Map<String, AssetHandler> assetHandlers;
+
+  /**
+   * Where browser data goes, from {@link Builder#dataDirectory}, or {@code null} for the default.
+   */
+  protected final @Nullable Path dataDirectory;
+
   protected WebviewBase(
       boolean redirectConsole,
       boolean borderless,
       boolean outline,
       boolean transparent,
       MemorySegment parentWindow,
-      boolean moveParentWithChild) {
+      boolean moveParentWithChild,
+      Map<String, AssetHandler> assetHandlers,
+      @Nullable Path dataDirectory) {
     this.redirectConsole = redirectConsole;
     this.borderless = borderless;
     this.outline = outline;
     this.transparent = transparent;
     this.parentWindow = parentWindow != null ? parentWindow : MemorySegment.NULL;
     this.moveParentWithChild = moveParentWithChild;
+    this.assetHandlers = Map.copyOf(assetHandlers);
+    this.dataDirectory = dataDirectory == null ? null : dataDirectory.toAbsolutePath().normalize();
   }
 
   // JS bridge state. userScripts and bindScriptIdx are only ever touched on the main thread.
@@ -662,6 +677,37 @@ public abstract sealed class WebviewBase implements Webview
       Files.copy(in, tmp, StandardCopyOption.REPLACE_EXISTING);
     }
     return tmp;
+  }
+
+  /**
+   * Runs the asset handler registered for the URL's scheme on one request from the page. Never
+   * throws: a missing handler or asset gives {@code 404} and a failing handler {@code 500}.
+   *
+   * @param method the HTTP method, or {@code null} or empty for {@code GET}
+   * @param url the URL the page asked for
+   */
+  protected final AssetResponse serveAsset(@Nullable String method, String url) {
+    final URI uri;
+    try {
+      uri = new URI(url);
+    } catch (final URISyntaxException e) {
+      log.log(DEBUG, "Bad asset URL {0}", url);
+      return AssetResponse.status(400);
+    }
+    final var scheme = uri.getScheme();
+    final var handler = scheme == null ? null : assetHandlers.get(scheme);
+    if (handler == null) {
+      return AssetResponse.notFound();
+    }
+    try {
+      final var request =
+          new AssetRequest(method == null || method.isEmpty() ? "GET" : method, uri);
+      final var response = handler.handle(request);
+      return response == null ? AssetResponse.notFound() : response;
+    } catch (final Throwable t) {
+      log.log(ERROR, "Asset handler failed for " + url, t);
+      return AssetResponse.status(500);
+    }
   }
 
   protected abstract void navigateImpl(String url);

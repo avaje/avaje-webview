@@ -6,20 +6,7 @@ import static java.lang.foreign.ValueLayout.JAVA_INT;
 import static java.lang.foreign.ValueLayout.JAVA_LONG;
 import static java.lang.foreign.ValueLayout.JAVA_SHORT;
 
-import java.io.IOException;
-import java.io.UncheckedIOException;
-import java.lang.foreign.Arena;
-import java.lang.foreign.FunctionDescriptor;
-import java.lang.foreign.Linker;
-import java.lang.foreign.MemoryLayout;
-import java.lang.foreign.MemorySegment;
-import java.lang.foreign.StructLayout;
-import java.lang.foreign.SymbolLookup;
-import java.lang.invoke.MethodHandle;
-import java.nio.ByteBuffer;
-import java.nio.ByteOrder;
-import java.nio.charset.StandardCharsets;
-import java.util.UUID;
+import module java.base;
 
 /**
  * Panama FFM downcall handles and helpers for {@code user32}, {@code kernel32}, {@code dwmapi},
@@ -46,6 +33,8 @@ final class Win32 {
   private static final SymbolLookup OLE32 = SymbolLookup.libraryLookup("ole32", Arena.global());
   private static final SymbolLookup SHELL32 =
       SymbolLookup.libraryLookup("shell32", Arena.global());
+  private static final SymbolLookup SHLWAPI =
+      SymbolLookup.libraryLookup("shlwapi", Arena.global());
 
   // Window style / message constants
   static final int WS_EX_APPWINDOW = 0x00040000;
@@ -101,6 +90,8 @@ final class Win32 {
   static final int KEY_WOW64_32KEY = 0x0200;
   static final int ERROR_SUCCESS = 0;
   // COM
+  /** {@code HRESULT_FROM_WIN32(ERROR_INVALID_STATE)}. */
+  static final int HRESULT_INVALID_STATE = 0x8007139F;
   static final int COINIT_APARTMENTTHREADED = 0x2;
 
   // COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC = 0
@@ -547,6 +538,10 @@ final class Win32 {
   static final MethodHandle CoTaskMemFree =
       downcall(OLE32, "CoTaskMemFree", FunctionDescriptor.ofVoid(ADDRESS));
 
+  /** {@code CoTaskMemAlloc(SIZE_T cb) -> LPVOID}, {@code NULL} on failure. */
+  static final MethodHandle CoTaskMemAlloc =
+      downcall(OLE32, "CoTaskMemAlloc", FunctionDescriptor.of(ADDRESS, JAVA_LONG));
+
   /**
    * {@code ShellExecuteW(hwnd, lpOperation, lpFile, lpParameters, lpDirectory, nShowCmd) ->
    * HINSTANCE}. The result is not a real handle: values above 32 mean success.
@@ -557,10 +552,31 @@ final class Win32 {
           "ShellExecuteW",
           FunctionDescriptor.of(ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, JAVA_INT));
 
-  private static MethodHandle downcall(SymbolLookup lib, String sym, FunctionDescriptor desc) {
+  /**
+   * {@code SHCreateMemStream(const BYTE* pInit, UINT cbInit) -> IStream*}. Copies {@code pInit}, and
+   * returns a stream the caller must release, or {@code NULL} on failure.
+   */
+  static final MethodHandle SHCreateMemStream =
+      downcall(
+          SHLWAPI,
+          "SHCreateMemStream",
+          FunctionDescriptor.of(ADDRESS, ADDRESS, JAVA_INT),
+          Linker.Option.critical(true));
+
+  /** {@code HRESULT (*)(this)}, called through a function pointer as the first argument. */
+  private static final MethodHandle COM_CALL =
+      LINKER.downcallHandle(FunctionDescriptor.of(JAVA_INT, ADDRESS));
+
+  /** {@code HRESULT (*)(this, void*)}, called through a function pointer as the first argument. */
+  private static final MethodHandle COM_CALL_PTR =
+      LINKER.downcallHandle(FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS));
+
+  private static MethodHandle downcall(
+      SymbolLookup lib, String sym, FunctionDescriptor desc, Linker.Option... options) {
     return LINKER.downcallHandle(
         lib.find(sym).orElseThrow(() -> new UnsatisfiedLinkError("Symbol not found: " + sym)),
-        desc);
+        desc,
+        options);
   }
 
   /** Returns the {@code HMODULE} for the current process (equivalent to passing {@code NULL}). */
@@ -1022,6 +1038,54 @@ final class Win32 {
       CoTaskMemFree.invokeExact(ptr);
     } catch (final Throwable t) {
       /* best effort */
+    }
+  }
+
+  /** Calls {@code IUnknown::Release} on {@code comObj}, doing nothing for {@code NULL}. */
+  static void release(MemorySegment comObj) {
+    if (comObj.address() == 0) {
+      return;
+    }
+    try {
+      final var _ = (int) COM_CALL.invokeExact(vtableFn(comObj, 2), comObj);
+    } catch (final Throwable t) {
+      /* best effort */
+    }
+  }
+
+  /**
+   * Calls the method at vtable index {@code idx} of {@code comObj} that takes one pointer, such as
+   * a property getter's out parameter.
+   *
+   * @return the {@code HRESULT}
+   */
+  static int callWithPointer(MemorySegment comObj, int idx, MemorySegment arg) throws Throwable {
+    return (int) COM_CALL_PTR.invokeExact(vtableFn(comObj, idx), comObj, arg);
+  }
+
+  /**
+   * Reads the {@code LPWSTR} property whose getter is at vtable index {@code idx} of {@code
+   * comObj}, freeing the native string.
+   *
+   * @return the string, or {@code ""} if the getter failed or gave {@code NULL}
+   */
+  static String comString(MemorySegment comObj, int idx) throws Throwable {
+    try (var a = Arena.ofConfined()) {
+      final var out = a.allocate(ADDRESS);
+      return takeComString(callWithPointer(comObj, idx, out), out.get(ADDRESS, 0));
+    }
+  }
+
+  /**
+   * Throws if a COM call failed.
+   *
+   * @param hr the {@code HRESULT}
+   * @param call the call's name, for the message
+   * @throws IllegalStateException if {@code hr} is non-zero
+   */
+  static void check(int hr, String call) {
+    if (hr != 0) {
+      throw new IllegalStateException(call + " failed: 0x" + Integer.toHexString(hr));
     }
   }
 
